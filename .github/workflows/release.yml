@@ -100,7 +100,7 @@ jobs:
       - name: Build & sign APK
         run: |
           keytool -genkeypair -v -keystore release.keystore -alias diskpulse -keyalg RSA -keysize 2048 -validity 10000 -storepass diskpulse -keypass diskpulse -dname "CN=DiskPulse,O=OpenSource"
-          CARGO_APK_RELEASE_KEYSTORE="$PWD/release.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="diskpulse" cargo apk build --release
+          CARGO_APK_RELEASE_KEYSTORE="$PWD/release.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="diskpulse" cargo apk build --release --lib
           APK_IN=$(find target -name "*.apk" | head -n 1)
           cp "$APK_IN" DiskPulse-android-arm64.apk
       - uses: actions/upload-artifact@v4
