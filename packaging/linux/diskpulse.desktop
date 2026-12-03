@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DiskPulse
+GenericName=Disk Analyzer & Cleaner
+Comment=Analizador de espacio en disco, limpiador de temporales y buscador de duplicados
+Comment[en]=Fast open-source disk space analyzer, junk cleaner, and duplicate finder
+Exec=diskpulse
+Icon=diskpulse
+Terminal=false
+Categories=System;Utility;Filesystem;
+Keywords=disk;storage;cleaner;duplicates;glary;analyzer;
+StartupWMClass=DiskPulse

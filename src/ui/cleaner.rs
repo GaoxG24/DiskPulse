@@ -1,0 +1,465 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+
+use egui::{CornerRadius, Margin, RichText, Stroke};
+
+use crate::i18n::{Lang, Tr};
+use crate::platform::actions;
+use crate::scanner::cleaner::{JunkProgress, JunkScanResult, SafetyLevel, run_junk_scan};
+use crate::theme::{Palette, draw_pill};
+use crate::ui::AppCommand;
+use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
+
+pub struct CleanerState {
+    pub scanning: bool,
+    pub cancel_flag: Option<Arc<AtomicBool>>,
+    pub progress: JunkProgress,
+    rx: Option<Receiver<JunkScanResult>>,
+    pub result: Option<JunkScanResult>,
+    pub active_category: usize,
+}
+
+impl Default for CleanerState {
+    fn default() -> Self {
+        Self {
+            scanning: false,
+            cancel_flag: None,
+            progress: JunkProgress::default(),
+            rx: None,
+            result: None,
+            active_category: 0,
+        }
+    }
+}
+
+impl CleanerState {
+    pub fn start_scan(&mut self, ctx: &egui::Context) {
+        if self.scanning
+            && let Some(c) = &self.cancel_flag
+        {
+            c.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = JunkProgress::default();
+        let (tx, rx) = mpsc::channel();
+
+        self.scanning = true;
+        self.cancel_flag = Some(cancel.clone());
+        self.progress = progress.clone();
+        self.rx = Some(rx);
+
+        let ctx_clone = ctx.clone();
+        std::thread::spawn(move || {
+            let res = run_junk_scan(cancel, progress);
+            let _ = tx.send(res);
+            ctx_clone.request_repaint();
+        });
+    }
+
+    pub fn stop_scan(&self) {
+        if let Some(c) = &self.cancel_flag {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<String> {
+        if let Some(rx) = &self.rx
+            && let Ok(res) = rx.try_recv()
+        {
+            let msg = format!(
+                "{} ({}) en {}",
+                format_bytes(res.total_bytes),
+                format_count(res.total_items as u64),
+                format_duration(res.elapsed)
+            );
+            self.scanning = false;
+            self.rx = None;
+            self.cancel_flag = None;
+            self.active_category = 0;
+            self.result = Some(res);
+            return Some(msg);
+        }
+        None
+    }
+
+    pub fn remove_deleted_paths(&mut self, deleted: &[PathBuf]) {
+        let Some(res) = &mut self.result else { return };
+        let set: std::collections::HashSet<&PathBuf> = deleted.iter().collect();
+        let mut total_bytes = 0u64;
+        let mut total_items = 0usize;
+        for cat in &mut res.categories {
+            cat.items.retain(|it| !set.contains(&it.path));
+            cat.total_size = cat.items.iter().map(|i| i.size).sum();
+            total_bytes = total_bytes.saturating_add(cat.total_size);
+            total_items += cat.items.len();
+        }
+        res.total_bytes = total_bytes;
+        res.total_items = total_items;
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+        // Top toolbar
+        egui::Frame::new()
+            .fill(palette.surface)
+            .stroke(Stroke::new(1.0, palette.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if self.scanning {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr.stop())
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(palette.danger),
+                            )
+                            .clicked()
+                        {
+                            self.stop_scan();
+                        }
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  {} elementos | {}",
+                                tr.scanning(),
+                                format_count(self.progress.scanned_items.load(Ordering::Relaxed)),
+                                format_bytes(self.progress.scanned_bytes.load(Ordering::Relaxed))
+                            ))
+                            .color(palette.accent),
+                        );
+                        ui.ctx().request_repaint();
+                    } else if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(tr.scan())
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(palette.accent),
+                        )
+                        .clicked()
+                    {
+                        self.start_scan(ui.ctx());
+                    }
+
+                    if let Some(res) = &self.result {
+                        let (sel_count, sel_bytes): (usize, u64) = res
+                            .categories
+                            .iter()
+                            .flat_map(|c| c.items.iter())
+                            .filter(|i| i.selected)
+                            .fold((0, 0), |(cnt, b), i| (cnt + 1, b + i.size));
+
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!(
+                                "{}: {} ({} items)",
+                                match tr.lang {
+                                    Lang::Es => "Seleccionado",
+                                    Lang::En => "Selected",
+                                },
+                                format_bytes(sel_bytes),
+                                format_count(sel_count as u64)
+                            ))
+                            .strong()
+                            .color(palette.success),
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    sel_count > 0,
+                                    egui::Button::new(
+                                        RichText::new(tr.clean_selected())
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(palette.danger),
+                                )
+                                .clicked()
+                            {
+                                let paths: Vec<PathBuf> = res
+                                    .categories
+                                    .iter()
+                                    .flat_map(|c| c.items.iter())
+                                    .filter(|i| i.selected)
+                                    .map(|i| i.path.clone())
+                                    .collect();
+                                cmds.push(AppCommand::PromptDelete {
+                                    paths,
+                                    total_bytes: sel_bytes,
+                                    to_trash: false,
+                                    description: format!("{sel_count} temporales / cachés"),
+                                });
+                            }
+                        });
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
+
+        if self.result.is_none() {
+            egui::Frame::new()
+                .fill(palette.surface)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(24))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(match tr.lang {
+                                Lang::Es => {
+                                    "Pulsa «Analizar» para detectar temporales, cachés de navegadores, logs y basura segura."
+                                }
+                                Lang::En => {
+                                    "Click «Scan» to detect temp files, browser caches, logs, and safe-to-remove junk."
+                                }
+                            })
+                            .size(14.5)
+                            .color(palette.text_muted),
+                        );
+                    });
+                });
+            return;
+        }
+
+        let narrow = ui.available_width() < 780.0;
+        if narrow {
+            egui::Frame::new()
+                .fill(palette.surface)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_max_height(210.0);
+                    self.show_categories_pane(ui, tr, palette);
+                });
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(palette.surface)
+                .stroke(Stroke::new(1.0, palette.border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    self.show_items_pane(ui, tr, palette, cmds);
+                });
+        } else {
+            let total_h = ui.available_height().max(260.0);
+            let left_w = (ui.available_width() * 0.35).clamp(260.0, 410.0);
+            ui.horizontal_top(|ui| {
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(left_w);
+                        ui.set_height(total_h);
+                        self.show_categories_pane(ui, tr, palette);
+                    });
+
+                ui.add_space(4.0);
+
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_height(total_h);
+                        self.show_items_pane(ui, tr, palette, cmds);
+                    });
+            });
+        }
+    }
+
+    fn show_categories_pane(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette) {
+        ui.label(
+            RichText::new(tr.junk_categories())
+                .strong()
+                .color(palette.text),
+        );
+        ui.separator();
+
+        let Some(res) = &mut self.result else { return };
+
+        egui::ScrollArea::vertical()
+            .id_salt("cleaner_cats_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (idx, cat) in res.categories.iter_mut().enumerate() {
+                    let is_active = self.active_category == idx;
+                    let bg = if is_active {
+                        palette.row_selected
+                    } else {
+                        palette.surface_alt
+                    };
+                    egui::Frame::new()
+                        .fill(bg)
+                        .stroke(Stroke::new(
+                            1.0,
+                            if is_active {
+                                palette.accent
+                            } else {
+                                palette.border
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut cat.checked, "").changed() {
+                                    for item in &mut cat.items {
+                                        item.selected = cat.checked;
+                                    }
+                                    self.active_category = idx;
+                                }
+                                let title = match tr.lang {
+                                    Lang::Es => cat.title_es,
+                                    Lang::En => cat.title_en,
+                                };
+                                if ui
+                                    .selectable_label(is_active, RichText::new(title).strong())
+                                    .clicked()
+                                {
+                                    self.active_category = idx;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                let (badge_txt, badge_fg) = match cat.safety {
+                                    SafetyLevel::Safe => (tr.safety_safe(), palette.success),
+                                    SafetyLevel::Recache => (tr.safety_recache(), palette.warning),
+                                    SafetyLevel::Review => (tr.safety_review(), palette.danger),
+                                };
+                                draw_pill(ui, badge_txt, palette.surface, badge_fg);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}  ({} items)",
+                                        format_bytes(cat.total_size),
+                                        cat.items.len()
+                                    ))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(palette.text),
+                                );
+                            });
+                            let desc = match tr.lang {
+                                Lang::Es => cat.desc_es,
+                                Lang::En => cat.desc_en,
+                            };
+                            ui.label(RichText::new(desc).size(11.0).color(palette.text_muted));
+                        });
+                    ui.add_space(4.0);
+                }
+            });
+    }
+
+    fn show_items_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        tr: &Tr,
+        palette: Palette,
+        cmds: &mut Vec<AppCommand>,
+    ) {
+        let Some(res) = &mut self.result else { return };
+        let Some(cat) = res.categories.get_mut(self.active_category) else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr.junk_detected())
+                    .strong()
+                    .color(palette.text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(tr.select_none()).clicked() {
+                    cat.checked = false;
+                    for it in &mut cat.items {
+                        it.selected = false;
+                    }
+                }
+                if ui.small_button(tr.select_all()).clicked() {
+                    cat.checked = true;
+                    for it in &mut cat.items {
+                        it.selected = true;
+                    }
+                }
+            });
+        });
+        ui.separator();
+
+        if cat.items.is_empty() {
+            ui.label(
+                RichText::new(match tr.lang {
+                    Lang::Es => "No se encontraron archivos en esta categoría.",
+                    Lang::En => "No files detected in this category.",
+                })
+                .color(palette.text_muted),
+            );
+            return;
+        }
+
+        let count = cat.items.len();
+        egui::ScrollArea::vertical()
+            .id_salt("cleaner_items_scroll")
+            .auto_shrink([false, false])
+            .show_rows(ui, 26.0, count, |ui, range| {
+                for idx in range {
+                    let item = &mut cat.items[idx];
+                    let row_bg = if idx % 2 == 1 {
+                        palette.surface_alt
+                    } else {
+                        palette.surface
+                    };
+                    egui::Frame::new()
+                        .fill(row_bg)
+                        .inner_margin(Margin::symmetric(4, 2))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut item.selected, "");
+                                ui.add_sized(
+                                    [80.0, 20.0],
+                                    egui::Label::new(
+                                        RichText::new(format_bytes(item.size))
+                                            .strong()
+                                            .color(palette.accent),
+                                    ),
+                                );
+                                let path_str = item.path.to_string_lossy().to_string();
+                                let w = (ui.available_width() - 145.0).max(120.0);
+                                ui.add_sized(
+                                    [w, 20.0],
+                                    egui::Label::new(RichText::new(&path_str).size(12.0)).truncate(),
+                                );
+                                ui.add_sized(
+                                    [105.0, 20.0],
+                                    egui::Label::new(
+                                        RichText::new(format_unix_date(item.modified_unix))
+                                            .size(11.0)
+                                            .color(palette.text_muted),
+                                    ),
+                                );
+                                if ui
+                                    .small_button("📂")
+                                    .on_hover_text(tr.open_location())
+                                    .clicked()
+                                    && let Err(e) = actions::open_location(&item.path)
+                                {
+                                    cmds.push(AppCommand::SetStatus(e));
+                                }
+                            });
+                        });
+                }
+            });
+    }
+}

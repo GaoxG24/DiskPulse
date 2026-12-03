@@ -1,0 +1,120 @@
+name: Build & Release DiskPulse
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Run tests
+        run: cargo test
+      - name: Build release binary
+        run: cargo build --release
+      - name: Package Linux tar.gz
+        run: |
+          mkdir -p dist/diskpulse-linux-x86_64
+          cp target/release/diskpulse dist/diskpulse-linux-x86_64/
+          cp assets/icon.png dist/diskpulse-linux-x86_64/
+          cp packaging/linux/diskpulse.desktop dist/diskpulse-linux-x86_64/
+          cp packaging/linux/install.sh dist/diskpulse-linux-x86_64/
+          cp LICENSE README.md dist/diskpulse-linux-x86_64/
+          tar -czf DiskPulse-linux-x86_64.tar.gz -C dist diskpulse-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskPulse-linux-x86_64
+          path: DiskPulse-linux-x86_64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows release executable
+        run: cargo build --release
+      - name: Build NSIS Installer (.exe)
+        shell: cmd
+        run: |
+          choco install nsis -y
+          "C:\Program Files (x86)\NSIS\makensis.exe" packaging\windows\installer.nsi
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: Compress-Archive -Path target\release\diskpulse.exe, LICENSE, README.md -DestinationPath DiskPulse-windows-x86_64-portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskPulse-windows-x86_64
+          path: |
+            packaging/windows/DiskPulse-Setup-x86_64.exe
+            DiskPulse-windows-x86_64-portable.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build macOS binary
+        run: cargo build --release
+      - name: Package macOS tar.gz
+        run: |
+          mkdir -p dist/DiskPulse.app/Contents/MacOS
+          cp target/release/diskpulse dist/DiskPulse.app/Contents/MacOS/diskpulse
+          tar -czf DiskPulse-macos.tar.gz -C dist DiskPulse.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskPulse-macos
+          path: DiskPulse-macos.tar.gz
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK & cargo-apk
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;27.2.12479018" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          cargo install cargo-apk
+      - name: Build & sign APK
+        run: |
+          cargo apk build --release
+          APK_IN=$(find target -name "*.apk" | head -n 1)
+          keytool -genkeypair -v -keystore release.keystore -alias diskpulse -keyalg RSA -keysize 2048 -validity 10000 -storepass diskpulse -keypass diskpulse -dname "CN=DiskPulse,O=OpenSource"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks release.keystore --ks-pass pass:diskpulse --key-pass pass:diskpulse --out DiskPulse-android-arm64.apk "$APK_IN"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskPulse-android-apk
+          path: DiskPulse-android-arm64.apk
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows, build-macos, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*

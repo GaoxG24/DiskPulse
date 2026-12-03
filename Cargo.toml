@@ -1,0 +1,82 @@
+[package]
+name = "diskpulse"
+version = "0.1.0"
+edition = "2024"
+authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
+description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."
+license = "MIT"
+repository = "https://github.com/GaoxG24/DiskPulse"
+readme = "README.md"
+keywords = ["disk-analyzer", "cleaner", "duplicates", "egui", "rust"]
+categories = ["filesystem", "gui"]
+
+[lib]
+name = "diskpulse"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "diskpulse"
+path = "src/main.rs"
+
+[dependencies]
+egui = "0.38.0"
+jwalk = "0.9.0"
+blake3 = "1.8.9"
+rayon = "1.12.0"
+sysinfo = { version = "0.40.5", default-features = false, features = ["disk", "system"] }
+directories = "6.0.0"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.38.0", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "wayland",
+    "x11",
+    "clipboard",
+] }
+trash = "5.4.0"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
+opener = "0.9.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.38.0", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "android-native-activity",
+] }
+winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1.12"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# Metadata for cargo-apk (Android builds)
+[package.metadata.android]
+package = "io.github.gaoxg24.diskpulse"
+apk_name = "DiskPulse"
+build_targets = ["aarch64-linux-android"]
+assets = "assets"
+resources = "packaging/android/res"
+
+[package.metadata.android.application]
+label = "DiskPulse"
+icon = "@mipmap/ic_launcher"
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WRITE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"

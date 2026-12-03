@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+*.exe
+*.apk
+*.aab
+*.tar.gz
+*.zip
+.DS_Store
+Thumbs.db
