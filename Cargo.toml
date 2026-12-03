@@ -1,6 +1,6 @@
 [package]
 name = "diskpulse"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
 description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."

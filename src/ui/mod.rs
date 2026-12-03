@@ -1,15 +1,15 @@
 pub mod cleaner;
-pub mod disk_analyzer;
 pub mod duplicates;
 pub mod empty_folders;
-pub mod overview;
+pub mod explorer;
 
 use std::path::PathBuf;
 
 /// Requests triggered by sub-views and handled cleanly by `DiskPulseApp`.
 #[derive(Debug, Clone)]
 pub enum AppCommand {
-    SwitchToAnalyzerAndScan(PathBuf),
+    OpenExplorerPath(PathBuf),
+    OpenExplorerAndAnalyze(PathBuf),
     SwitchToCleanerAndScan,
     SwitchToDuplicatesAndScan(PathBuf),
     SwitchToEmptyAndScan(PathBuf),

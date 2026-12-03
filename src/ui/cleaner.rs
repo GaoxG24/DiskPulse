@@ -100,11 +100,11 @@ impl CleanerState {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
-        // Top toolbar
+        // Top toolbar (strictly wrapped so it never clips)
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -125,7 +125,7 @@ impl CleanerState {
                         ui.spinner();
                         ui.label(
                             RichText::new(format!(
-                                "{}  {} elementos | {}",
+                                "{}  {} items | {}",
                                 tr.scanning(),
                                 format_count(self.progress.scanned_items.load(Ordering::Relaxed)),
                                 format_bytes(self.progress.scanned_bytes.load(Ordering::Relaxed))
@@ -170,34 +170,36 @@ impl CleanerState {
                             .color(palette.success),
                         );
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(
-                                    sel_count > 0,
-                                    egui::Button::new(
-                                        RichText::new(tr.clean_selected())
-                                            .strong()
-                                            .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(palette.danger),
+                        if ui
+                            .add_enabled(
+                                sel_count > 0,
+                                egui::Button::new(
+                                    RichText::new(tr.clean_selected())
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
                                 )
-                                .clicked()
-                            {
-                                let paths: Vec<PathBuf> = res
-                                    .categories
-                                    .iter()
-                                    .flat_map(|c| c.items.iter())
-                                    .filter(|i| i.selected)
-                                    .map(|i| i.path.clone())
-                                    .collect();
-                                cmds.push(AppCommand::PromptDelete {
-                                    paths,
-                                    total_bytes: sel_bytes,
-                                    to_trash: false,
-                                    description: format!("{sel_count} temporales / cachés"),
-                                });
-                            }
-                        });
+                                .fill(if sel_count > 0 {
+                                    palette.danger
+                                } else {
+                                    palette.surface_alt
+                                }),
+                            )
+                            .clicked()
+                        {
+                            let paths: Vec<PathBuf> = res
+                                .categories
+                                .iter()
+                                .flat_map(|c| c.items.iter())
+                                .filter(|i| i.selected)
+                                .map(|i| i.path.clone())
+                                .collect();
+                            cmds.push(AppCommand::PromptDelete {
+                                paths,
+                                total_bytes: sel_bytes,
+                                to_trash: false,
+                                description: format!("{sel_count} temporales / cachés"),
+                            });
+                        }
                     }
                 });
             });
@@ -208,7 +210,7 @@ impl CleanerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -221,7 +223,7 @@ impl CleanerState {
                                     "Click «Scan» to detect temp files, browser caches, logs, and safe-to-remove junk."
                                 }
                             })
-                            .size(14.5)
+                            .size(14.0)
                             .color(palette.text_muted),
                         );
                     });
@@ -229,12 +231,13 @@ impl CleanerState {
             return;
         }
 
-        let narrow = ui.available_width() < 780.0;
+        let avail_w = ui.available_width().max(240.0);
+        let narrow = avail_w < 720.0;
         if narrow {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_max_height(210.0);
@@ -244,19 +247,20 @@ impl CleanerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     self.show_items_pane(ui, tr, palette, cmds);
                 });
         } else {
             let total_h = ui.available_height().max(260.0);
-            let left_w = (ui.available_width() * 0.35).clamp(260.0, 410.0);
+            let left_w = (avail_w * 0.34).clamp(240.0, 360.0);
+            let right_w = (avail_w - left_w - 36.0).max(240.0);
             ui.horizontal_top(|ui| {
                 egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(CornerRadius::same(8))
+                    .corner_radius(CornerRadius::same(6))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(left_w);
@@ -264,15 +268,13 @@ impl CleanerState {
                         self.show_categories_pane(ui, tr, palette);
                     });
 
-                ui.add_space(4.0);
-
                 egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(CornerRadius::same(8))
+                    .corner_radius(CornerRadius::same(6))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.set_width(right_w);
                         ui.set_height(total_h);
                         self.show_items_pane(ui, tr, palette, cmds);
                     });
@@ -294,6 +296,7 @@ impl CleanerState {
             .id_salt("cleaner_cats_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let card_w = (ui.available_width() - 16.0).max(160.0);
                 for (idx, cat) in res.categories.iter_mut().enumerate() {
                     let is_active = self.active_category == idx;
                     let bg = if is_active {
@@ -314,7 +317,7 @@ impl CleanerState {
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                            ui.set_width(card_w);
                             ui.horizontal(|ui| {
                                 if ui.checkbox(&mut cat.checked, "").changed() {
                                     for item in &mut cat.items {
@@ -327,13 +330,17 @@ impl CleanerState {
                                     Lang::En => cat.title_en,
                                 };
                                 if ui
-                                    .selectable_label(is_active, RichText::new(title).strong())
+                                    .add(
+                                        egui::Button::new(RichText::new(title).strong())
+                                            .frame(false)
+                                            .truncate(),
+                                    )
                                     .clicked()
                                 {
                                     self.active_category = idx;
                                 }
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 let (badge_txt, badge_fg) = match cat.safety {
                                     SafetyLevel::Safe => (tr.safety_safe(), palette.success),
                                     SafetyLevel::Recache => (tr.safety_recache(), palette.warning),
@@ -342,7 +349,7 @@ impl CleanerState {
                                 draw_pill(ui, badge_txt, palette.surface, badge_fg);
                                 ui.label(
                                     RichText::new(format!(
-                                        "{}  ({} items)",
+                                        "{} ({} items)",
                                         format_bytes(cat.total_size),
                                         cat.items.len()
                                     ))
@@ -374,26 +381,24 @@ impl CleanerState {
             return;
         };
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(tr.junk_detected())
                     .strong()
                     .color(palette.text),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(tr.select_none()).clicked() {
-                    cat.checked = false;
-                    for it in &mut cat.items {
-                        it.selected = false;
-                    }
+            if ui.small_button(tr.select_all()).clicked() {
+                cat.checked = true;
+                for it in &mut cat.items {
+                    it.selected = true;
                 }
-                if ui.small_button(tr.select_all()).clicked() {
-                    cat.checked = true;
-                    for it in &mut cat.items {
-                        it.selected = true;
-                    }
+            }
+            if ui.small_button(tr.select_none()).clicked() {
+                cat.checked = false;
+                for it in &mut cat.items {
+                    it.selected = false;
                 }
-            });
+            }
         });
         ui.separator();
 
@@ -407,6 +412,12 @@ impl CleanerState {
             );
             return;
         }
+
+        let avail = ui.available_width().max(220.0);
+        let show_date = avail >= 520.0;
+        let date_w = if show_date { 110.0 } else { 0.0 };
+        let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+        let path_w = (avail - 26.0 - 78.0 - date_w - open_w - 28.0).max(90.0);
 
         let count = cat.items.len();
         egui::ScrollArea::vertical()
@@ -422,13 +433,13 @@ impl CleanerState {
                     };
                     egui::Frame::new()
                         .fill(row_bg)
-                        .inner_margin(Margin::symmetric(4, 2))
+                        .inner_margin(Margin::symmetric(2, 2))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.checkbox(&mut item.selected, "");
                                 ui.add_sized(
-                                    [80.0, 20.0],
+                                    [78.0, 20.0],
                                     egui::Label::new(
                                         RichText::new(format_bytes(item.size))
                                             .strong()
@@ -436,23 +447,22 @@ impl CleanerState {
                                     ),
                                 );
                                 let path_str = item.path.to_string_lossy().to_string();
-                                let w = (ui.available_width() - 145.0).max(120.0);
                                 ui.add_sized(
-                                    [w, 20.0],
+                                    [path_w, 20.0],
                                     egui::Label::new(RichText::new(&path_str).size(12.0)).truncate(),
                                 );
-                                ui.add_sized(
-                                    [105.0, 20.0],
-                                    egui::Label::new(
-                                        RichText::new(format_unix_date(item.modified_unix))
-                                            .size(11.0)
-                                            .color(palette.text_muted),
-                                    ),
-                                );
-                                if ui
-                                    .small_button("📂")
-                                    .on_hover_text(tr.open_location())
-                                    .clicked()
+                                if show_date {
+                                    ui.add_sized(
+                                        [date_w, 20.0],
+                                        egui::Label::new(
+                                            RichText::new(format_unix_date(item.modified_unix))
+                                                .size(11.0)
+                                                .color(palette.text_muted),
+                                        ),
+                                    );
+                                }
+                                if !cfg!(target_os = "android")
+                                    && ui.small_button(tr.open()).clicked()
                                     && let Err(e) = actions::open_location(&item.path)
                                 {
                                     cmds.push(AppCommand::SetStatus(e));

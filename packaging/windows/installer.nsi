@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 
 !define APP_NAME "DiskPulse"
-!define APP_VERSION "0.1.0"
+!define APP_VERSION "0.2.0"
 !define APP_PUBLISHER "DiskPulse Open Source"
 !define APP_EXE "diskpulse.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"

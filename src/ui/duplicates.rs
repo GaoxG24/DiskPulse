@@ -166,14 +166,12 @@ impl DuplicatesState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.target_path)
-                            .desired_width((ui.available_width() - 430.0).max(150.0)),
-                    );
+                    let path_w = (ui.available_width() - 320.0).clamp(150.0, 420.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.target_path).desired_width(path_w));
                     if ui.button(tr.browse()).clicked()
                         && let Some(folder) = actions::pick_folder()
                     {
@@ -258,7 +256,7 @@ impl DuplicatesState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -271,7 +269,7 @@ impl DuplicatesState {
                                     "Finds exact duplicates via Size + Partial Hash + Full BLAKE3 with minimal RAM."
                                 }
                             })
-                            .size(14.5)
+                            .size(14.0)
                             .color(palette.text_muted),
                         );
                     });
@@ -279,7 +277,6 @@ impl DuplicatesState {
             return;
         }
 
-        // Action bar
         let (sel_count, sel_bytes, group_count, wasted) = {
             let res = self.result.as_ref().unwrap();
             let (sc, sb) = res
@@ -297,7 +294,7 @@ impl DuplicatesState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -335,43 +332,76 @@ impl DuplicatesState {
                         deselect_all = true;
                     }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let del_label = format!(
-                            "{} ({}, {})",
-                            tr.move_to_trash(),
-                            sel_count,
-                            format_bytes(sel_bytes)
-                        );
-                        if ui
+                    let paths_fn = || -> Vec<PathBuf> {
+                        self.result
+                            .as_ref()
+                            .unwrap()
+                            .groups
+                            .iter()
+                            .flat_map(|g| g.files.iter())
+                            .filter(|f| f.selected)
+                            .map(|f| f.path.clone())
+                            .collect()
+                    };
+
+                    if !cfg!(target_os = "android")
+                        && ui
                             .add_enabled(
                                 sel_count > 0,
                                 egui::Button::new(
-                                    RichText::new(del_label)
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
+                                    RichText::new(format!(
+                                        "{} ({}, {})",
+                                        tr.move_to_trash(),
+                                        sel_count,
+                                        format_bytes(sel_bytes)
+                                    ))
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
                                 )
-                                .fill(palette.danger),
+                                .fill(if sel_count > 0 {
+                                    palette.warning
+                                } else {
+                                    palette.surface_alt
+                                }),
                             )
                             .clicked()
-                        {
-                            let paths: Vec<PathBuf> = self
-                                .result
-                                .as_ref()
-                                .unwrap()
-                                .groups
-                                .iter()
-                                .flat_map(|g| g.files.iter())
-                                .filter(|f| f.selected)
-                                .map(|f| f.path.clone())
-                                .collect();
-                            cmds.push(AppCommand::PromptDelete {
-                                paths,
-                                total_bytes: sel_bytes,
-                                to_trash: !cfg!(target_os = "android"),
-                                description: format!("{sel_count} copias duplicadas"),
-                            });
-                        }
-                    });
+                    {
+                        cmds.push(AppCommand::PromptDelete {
+                            paths: paths_fn(),
+                            total_bytes: sel_bytes,
+                            to_trash: true,
+                            description: format!("{sel_count} copias duplicadas"),
+                        });
+                    }
+
+                    if ui
+                        .add_enabled(
+                            sel_count > 0,
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{} ({}, {})",
+                                    tr.delete_perm(),
+                                    sel_count,
+                                    format_bytes(sel_bytes)
+                                ))
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                            )
+                            .fill(if sel_count > 0 {
+                                palette.danger
+                            } else {
+                                palette.surface_alt
+                            }),
+                        )
+                        .clicked()
+                    {
+                        cmds.push(AppCommand::PromptDelete {
+                            paths: paths_fn(),
+                            total_bytes: sel_bytes,
+                            to_trash: false,
+                            description: format!("{sel_count} copias duplicadas"),
+                        });
+                    }
                 });
             });
 
@@ -393,7 +423,7 @@ impl DuplicatesState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -410,7 +440,6 @@ impl DuplicatesState {
             return;
         }
 
-        // Flatten groups for virtualized O(1) rendering
         let mut flat: Vec<FlatRow> = Vec::new();
         for (gi, g) in res.groups.iter().enumerate() {
             flat.push(FlatRow::GroupHeader(gi));
@@ -422,9 +451,15 @@ impl DuplicatesState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
+                let avail = ui.available_width().max(220.0);
+                let show_date = avail >= 560.0;
+                let date_w = if show_date { 110.0 } else { 0.0 };
+                let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+                let path_w = (avail - 40.0 - date_w - open_w - 28.0).max(100.0);
+
                 egui::ScrollArea::vertical()
                     .id_salt("dups_scroll")
                     .auto_shrink([false, false])
@@ -448,7 +483,7 @@ impl DuplicatesState {
                                                 );
                                                 ui.label(
                                                     RichText::new(format!(
-                                                        "{} c/u  —  {}: {}",
+                                                        "{} c/u — {}: {}",
                                                         format_bytes(g.file_size),
                                                         tr.wasted_space(),
                                                         format_bytes(g.wasted_bytes())
@@ -456,19 +491,23 @@ impl DuplicatesState {
                                                     .strong()
                                                     .color(palette.text),
                                                 );
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Center),
-                                                    |ui| {
-                                                        ui.label(
-                                                            RichText::new(format!(
-                                                                "BLAKE3: {}...",
-                                                                g.hash_hex
-                                                            ))
-                                                            .size(11.0)
-                                                            .color(palette.text_muted),
-                                                        );
-                                                    },
-                                                );
+                                                if avail >= 540.0 {
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(
+                                                            egui::Align::Center,
+                                                        ),
+                                                        |ui| {
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "BLAKE3: {}...",
+                                                                    g.hash_hex
+                                                                ))
+                                                                .size(11.0)
+                                                                .color(palette.text_muted),
+                                                            );
+                                                        },
+                                                    );
+                                                }
                                             });
                                         });
                                 }
@@ -476,34 +515,33 @@ impl DuplicatesState {
                                     let f = &mut res.groups[gi].files[fi];
                                     egui::Frame::new()
                                         .fill(palette.surface)
-                                        .inner_margin(Margin::symmetric(14, 2))
+                                        .inner_margin(Margin::symmetric(10, 2))
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
                                                 ui.checkbox(&mut f.selected, "");
                                                 let path_str = f.path.to_string_lossy().to_string();
-                                                let w = (ui.available_width() - 165.0).max(120.0);
                                                 ui.add_sized(
-                                                    [w, 20.0],
+                                                    [path_w, 20.0],
                                                     egui::Label::new(
                                                         RichText::new(&path_str).size(12.0),
                                                     )
                                                     .truncate(),
                                                 );
-                                                ui.add_sized(
-                                                    [105.0, 20.0],
-                                                    egui::Label::new(
-                                                        RichText::new(format_unix_date(
-                                                            f.modified_unix,
-                                                        ))
-                                                        .size(11.0)
-                                                        .color(palette.text_muted),
-                                                    ),
-                                                );
-                                                if ui
-                                                    .small_button("📂")
-                                                    .on_hover_text(tr.open_location())
-                                                    .clicked()
+                                                if show_date {
+                                                    ui.add_sized(
+                                                        [date_w, 20.0],
+                                                        egui::Label::new(
+                                                            RichText::new(format_unix_date(
+                                                                f.modified_unix,
+                                                            ))
+                                                            .size(11.0)
+                                                            .color(palette.text_muted),
+                                                        ),
+                                                    );
+                                                }
+                                                if !cfg!(target_os = "android")
+                                                    && ui.small_button(tr.open()).clicked()
                                                     && let Err(e) = actions::open_location(&f.path)
                                                 {
                                                     cmds.push(AppCommand::SetStatus(e));

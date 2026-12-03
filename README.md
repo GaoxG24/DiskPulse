@@ -1,50 +1,28 @@
 # DiskPulse
 
-**DiskPulse** es una utilidad gratuita y de código abierto (licencia **MIT**) escrita en **Rust** puro, inspirada en el flujo clásico de *Glary Utilities* para administración de discos y archivos, pero con diseño visual moderno (modo oscuro y claro), consumo mínimo de memoria RAM (~20–45 MB) y soporte multiplataforma (**Windows**, **Linux**, **macOS** y **Android**).
+**DiskPulse** es un administrador de archivos, analizador de espacio en disco, limpiador de basura y buscador de duplicados gratuito y de código abierto (licencia **MIT**) escrito en **Rust** puro (`eframe`/`egui`), optimizado para consumir poca memoria RAM (~25–45 MB de datos) y funcionar en **Windows**, **Linux**, **macOS** y **Android**.
 
-## Características principales
+## Características principales (v0.2.0)
 
-- **Resumen (1-Clic)**: Vista general de unidades de disco con barras de estado y accesos rápidos de escaneo.
-- **Analizador de Disco**:
-  - Árbol interactivo de carpetas con tamaños, porcentajes y cantidad de archivos.
-  - Tabla ordenable con barras proporcionales, **Top 500 archivos más pesados** y **desglose por tipo de archivo** (Videos, Imágenes, ROMs/ISOs, Juegos/VMs, Documentos, etc.).
-  - Acciones directas: abrir ubicación, copiar ruta, enviar a papelera o eliminar permanentemente con confirmación.
-  - Opción para **no cruzar otros montajes/unidades en red o nube** (`rclone`, Google Drive, etc.).
+- **Explorador de Archivos estilo Windows**:
+  - Panel lateral izquierdo con **Acceso rápido** (*Este equipo*, *Inicio*, *Documentos*, *Descargas*, *Imágenes*, *Música*, *Videos*), **Dispositivos y unidades** y **Herramientas**.
+  - Barra de navegación (*Atrás*, *Adelante*, *Subir*, *Actualizar*), barra de direcciones editable, breadcrumbs y buscador en tiempo real.
+  - Acciones completas de archivo y carpeta: **Nueva carpeta**, **Copiar**, **Cortar**, **Pegar**, **Renombrar** (`F2`), **Abrir**, **Mover a papelera** (`Del`), **Eliminar permanentemente** (`Shift+Del`), selección múltiple con casillas, menú contextual con clic derecho y **Propiedades**.
+  - Botón **Calcular tamaños** integrado para ver tamaños totales y barras de porcentaje directamente en cada carpeta, además de **Top 500 archivos pesados** y **desglose por tipo de archivo**.
 - **Limpiador de Temporales y Basura**:
-  - Detecta archivos temporales, miniaturas, cachés web de navegadores (sin tocar contraseñas ni historial), cachés de compilación/paquetes (`yay`, `pip`, `npm`, `cargo`), shaders GPU, registros (`.log`/`.dmp`) y papelera.
-  - Clasificación clara por nivel de seguridad (`SEGURO`, `RECACHÉ`, `REVISAR`).
+  - Detecta temporales del sistema/usuario, miniaturas, cachés web de navegadores (sin tocar contraseñas ni historial), cachés de desarrollo/paquetes (`yay`, `pip`, `npm`, `cargo`, `gradle`), shaders GPU, registros (`.log`/`.dmp`) y papelera.
+  - Etiquetas claras de seguridad (`SEGURO`, `RECACHÉ`, `REVISAR`).
 - **Buscador de Archivos Duplicados**:
-  - Pipeline de 3 fases ultrarrápido y de baja memoria: **Tamaño exacto -> Hash parcial -> BLAKE3 completo**.
-  - Selección inteligente (*Conservar más antiguo* / *Conservar más reciente*).
-- **Buscador de Carpetas Vacías**: Limpieza segura en orden inverso de carpetas vacías.
+  - Pipeline rápido en 3 fases: **Tamaño exacto -> Hash parcial -> BLAKE3 completo** con selección inteligente (*Conservar más antiguo* / *Conservar más reciente*).
+- **Buscador de Carpetas Vacías**: Limpieza ordenada de abajo hacia arriba.
 
-## Diseño enfocado en bajo consumo
-
-- **Sin navegador embebido (cero Electron/WebView)**: interfaz inmediata GPU/OpenGL con `egui` / `eframe`.
-- **Árbol compacto en arena (`Vec<FolderNode>`)**: solo mantiene directorios en memoria y lee los archivos de la carpeta activa bajo demanda.
-- **Listas virtualizadas (`show_rows`)**: renderiza únicamente las filas visibles en pantalla.
-
-## Compilar en local (Linux)
+## Instalar en Linux desde el Release
 
 ```bash
-cargo build --release
-./target/release/diskpulse
+tar -xzf DiskPulse-linux-x86_64.tar.gz
+cd diskpulse-linux-x86_64
+bash install.sh
 ```
-
-Para instalarlo en tu menú de aplicaciones de Linux:
-
-```bash
-bash packaging/linux/install.sh
-```
-
-## Generar instaladores para Windows (.exe), Android (.apk) y macOS
-
-El repositorio incluye [`.github/workflows/release.yml`](.github/workflows/release.yml). Al subir el proyecto a GitHub y crear un tag (por ejemplo `v0.1.0`) o ejecutar manualmente el workflow desde la pestaña **Actions**, GitHub compila automáticamente:
-
-- **Windows**: `DiskPulse-Setup-x86_64.exe` (instalador clásico *Siguiente → Siguiente → Instalar* generado con NSIS) + versión portable `.zip`.
-- **Linux**: `DiskPulse-linux-x86_64.tar.gz`.
-- **Android**: `DiskPulse-android.apk` (mediante `cargo-apk` y Android NDK).
-- **macOS**: `DiskPulse-macos.tar.gz`.
 
 ## Licencia
 

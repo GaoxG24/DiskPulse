@@ -94,14 +94,12 @@ impl EmptyFoldersState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.target_path)
-                            .desired_width((ui.available_width() - 340.0).max(160.0)),
-                    );
+                    let path_w = (ui.available_width() - 280.0).clamp(150.0, 460.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.target_path).desired_width(path_w));
                     if ui.button(tr.browse()).clicked()
                         && let Some(folder) = actions::pick_folder()
                     {
@@ -162,7 +160,7 @@ impl EmptyFoldersState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -173,7 +171,7 @@ impl EmptyFoldersState {
                                 }
                                 Lang::En => "Find and remove empty directories cleanly.",
                             })
-                            .size(14.5)
+                            .size(14.0)
                             .color(palette.text_muted),
                         );
                     });
@@ -186,7 +184,7 @@ impl EmptyFoldersState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -208,33 +206,35 @@ impl EmptyFoldersState {
                             f.selected = false;
                         }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                sel_count > 0,
-                                egui::Button::new(
-                                    RichText::new(format!("{} ({sel_count})", tr.delete_perm()))
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.danger),
+                    if ui
+                        .add_enabled(
+                            sel_count > 0,
+                            egui::Button::new(
+                                RichText::new(format!("{} ({sel_count})", tr.delete_perm()))
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
                             )
-                            .clicked()
-                        {
-                            let paths: Vec<PathBuf> = res
-                                .folders
-                                .iter()
-                                .filter(|f| f.selected)
-                                .map(|f| f.path.clone())
-                                .collect();
-                            cmds.push(AppCommand::PromptDelete {
-                                paths,
-                                total_bytes: 0,
-                                to_trash: false,
-                                description: format!("{sel_count} carpetas vacías"),
-                            });
-                        }
-                    });
+                            .fill(if sel_count > 0 {
+                                palette.danger
+                            } else {
+                                palette.surface_alt
+                            }),
+                        )
+                        .clicked()
+                    {
+                        let paths: Vec<PathBuf> = res
+                            .folders
+                            .iter()
+                            .filter(|f| f.selected)
+                            .map(|f| f.path.clone())
+                            .collect();
+                        cmds.push(AppCommand::PromptDelete {
+                            paths,
+                            total_bytes: 0,
+                            to_trash: false,
+                            description: format!("{sel_count} carpetas vacías"),
+                        });
+                    }
                 });
             });
 
@@ -243,7 +243,7 @@ impl EmptyFoldersState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::same(8))
             .show(ui, |ui| {
                 if res.folders.is_empty() {
@@ -257,6 +257,10 @@ impl EmptyFoldersState {
                     );
                     return;
                 }
+
+                let avail = ui.available_width().max(220.0);
+                let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+                let path_w = (avail - 32.0 - open_w - 22.0).max(110.0);
 
                 let len = res.folders.len();
                 egui::ScrollArea::vertical()
@@ -272,24 +276,22 @@ impl EmptyFoldersState {
                             };
                             egui::Frame::new()
                                 .fill(bg)
-                                .inner_margin(Margin::symmetric(4, 2))
+                                .inner_margin(Margin::symmetric(2, 2))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         ui.checkbox(&mut item.selected, "");
                                         let p_str = item.path.to_string_lossy().to_string();
-                                        let w = (ui.available_width() - 40.0).max(120.0);
                                         ui.add_sized(
-                                            [w, 20.0],
+                                            [path_w, 20.0],
                                             egui::Label::new(RichText::new(&p_str).size(12.0))
                                                 .truncate(),
                                         );
-                                        if ui
-                                            .small_button("📂")
-                                            .on_hover_text(tr.open_location())
-                                            .clicked()
+                                        if !cfg!(target_os = "android")
+                                            && ui.small_button(tr.open()).clicked()
+                                            && let Err(e) = actions::open_location(&item.path)
                                         {
-                                            let _ = actions::open_location(&item.path);
+                                            cmds.push(AppCommand::SetStatus(e));
                                         }
                                     });
                                 });

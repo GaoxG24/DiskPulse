@@ -31,25 +31,15 @@ impl Tr {
         Self { lang }
     }
 
-    fn t(&self, es: &'static str, en: &'static str) -> &'static str {
+    pub fn t(&self, es: &'static str, en: &'static str) -> &'static str {
         match self.lang {
             Lang::Es => es,
             Lang::En => en,
         }
     }
 
-    pub fn app_subtitle(&self) -> &'static str {
-        self.t(
-            "Gestor de Disco, Basura y Duplicados",
-            "Disk Analyzer, Cleaner & Duplicate Finder",
-        )
-    }
-
-    pub fn tab_overview(&self) -> &'static str {
-        self.t("Resumen", "Overview")
-    }
-    pub fn tab_analyzer(&self) -> &'static str {
-        self.t("Analizador de Disco", "Disk Analyzer")
+    pub fn tab_explorer(&self) -> &'static str {
+        self.t("Explorador", "Explorer")
     }
     pub fn tab_cleaner(&self) -> &'static str {
         self.t("Limpiador de Basura", "Junk Cleaner")
@@ -61,26 +51,27 @@ impl Tr {
         self.t("Carpetas Vacías", "Empty Folders")
     }
 
+    pub fn this_pc(&self) -> &'static str {
+        self.t("Este equipo", "This PC")
+    }
+    pub fn quick_access(&self) -> &'static str {
+        self.t("Acceso rápido", "Quick Access")
+    }
     pub fn drives_title(&self) -> &'static str {
-        self.t("Unidades y Almacenamiento", "Drives & Storage")
+        self.t("Dispositivos y unidades", "Devices and drives")
     }
-    pub fn quick_actions(&self) -> &'static str {
-        self.t("Herramientas Rápidas (Estilo 1-Clic)", "Quick Tools (1-Click Style)")
+    pub fn tools_title(&self) -> &'static str {
+        self.t("Herramientas", "Tools")
     }
-    pub fn analyze_folder(&self) -> &'static str {
-        self.t("Analizar Carpeta...", "Analyze Folder...")
+
+    pub fn back(&self) -> &'static str {
+        self.t("Atrás", "Back")
     }
-    pub fn scan(&self) -> &'static str {
-        self.t("Analizar", "Scan")
+    pub fn forward(&self) -> &'static str {
+        self.t("Adelante", "Forward")
     }
-    pub fn stop(&self) -> &'static str {
-        self.t("Detener", "Stop")
-    }
-    pub fn scanning(&self) -> &'static str {
-        self.t("Escaneando...", "Scanning...")
-    }
-    pub fn ready(&self) -> &'static str {
-        self.t("Listo", "Ready")
+    pub fn up(&self) -> &'static str {
+        self.t("Subir", "Up")
     }
     pub fn refresh(&self) -> &'static str {
         self.t("Actualizar", "Refresh")
@@ -88,20 +79,60 @@ impl Tr {
     pub fn browse(&self) -> &'static str {
         self.t("Elegir carpeta", "Browse")
     }
+    pub fn new_folder(&self) -> &'static str {
+        self.t("Nueva carpeta", "New folder")
+    }
+    pub fn copy(&self) -> &'static str {
+        self.t("Copiar", "Copy")
+    }
+    pub fn cut(&self) -> &'static str {
+        self.t("Cortar", "Cut")
+    }
+    pub fn paste(&self) -> &'static str {
+        self.t("Pegar", "Paste")
+    }
+    pub fn rename(&self) -> &'static str {
+        self.t("Renombrar", "Rename")
+    }
+    pub fn open(&self) -> &'static str {
+        self.t("Abrir", "Open")
+    }
+    pub fn open_system(&self) -> &'static str {
+        self.t("Abrir en sistema", "Open in OS")
+    }
+    pub fn copy_path(&self) -> &'static str {
+        self.t("Copiar ruta", "Copy path")
+    }
+    pub fn properties(&self) -> &'static str {
+        self.t("Propiedades", "Properties")
+    }
+    pub fn move_to_trash(&self) -> &'static str {
+        self.t("Papelera", "Trash")
+    }
+    pub fn delete_perm(&self) -> &'static str {
+        self.t("Eliminar", "Delete")
+    }
+    pub fn calc_sizes(&self) -> &'static str {
+        self.t("Calcular tamaños", "Analyze sizes")
+    }
+    pub fn stop(&self) -> &'static str {
+        self.t("Detener", "Stop")
+    }
+    pub fn scan(&self) -> &'static str {
+        self.t("Analizar", "Scan")
+    }
+    pub fn scanning(&self) -> &'static str {
+        self.t("Analizando...", "Scanning...")
+    }
     pub fn stay_on_fs(&self) -> &'static str {
-        self.t(
-            "No cruzar otros montajes/nube",
-            "Stay on same filesystem",
-        )
+        self.t("No cruzar montajes/nube", "Stay on filesystem")
     }
-    pub fn folders_tree(&self) -> &'static str {
-        self.t("Árbol de Carpetas", "Folder Tree")
-    }
+
     pub fn view_contents(&self) -> &'static str {
         self.t("Contenido", "Contents")
     }
     pub fn view_largest(&self) -> &'static str {
-        self.t("Top Archivos Grandes", "Top Largest Files")
+        self.t("Top Archivos Grandes", "Largest Files")
     }
     pub fn view_types(&self) -> &'static str {
         self.t("Tipos de Archivo", "File Types")
@@ -113,37 +144,13 @@ impl Tr {
     pub fn col_size(&self) -> &'static str {
         self.t("Tamaño", "Size")
     }
-    pub fn col_percent(&self) -> &'static str {
-        self.t("% Uso", "% Used")
-    }
-    pub fn col_files(&self) -> &'static str {
-        self.t("Archivos", "Files")
-    }
-    pub fn col_folders(&self) -> &'static str {
-        self.t("Carpetas", "Folders")
+    pub fn col_type(&self) -> &'static str {
+        self.t("Tipo", "Type")
     }
     pub fn col_modified(&self) -> &'static str {
-        self.t("Modificado", "Modified")
-    }
-    pub fn col_path(&self) -> &'static str {
-        self.t("Ruta", "Path")
-    }
-    pub fn col_actions(&self) -> &'static str {
-        self.t("Acciones", "Actions")
+        self.t("Fecha de modificación", "Date modified")
     }
 
-    pub fn open_location(&self) -> &'static str {
-        self.t("Abrir ubicación", "Open location")
-    }
-    pub fn copy_path(&self) -> &'static str {
-        self.t("Copiar ruta", "Copy path")
-    }
-    pub fn move_to_trash(&self) -> &'static str {
-        self.t("Papelera", "Trash")
-    }
-    pub fn delete_perm(&self) -> &'static str {
-        self.t("Borrar", "Delete")
-    }
     pub fn clean_selected(&self) -> &'static str {
         self.t("Limpiar seleccionados", "Clean Selected")
     }
@@ -153,15 +160,12 @@ impl Tr {
     pub fn select_none(&self) -> &'static str {
         self.t("Nada", "None")
     }
-    pub fn smart_select(&self) -> &'static str {
-        self.t("Selección inteligente", "Smart Select")
-    }
 
     pub fn junk_categories(&self) -> &'static str {
-        self.t("Categorías de Temporales y Basura", "Junk & Temporary Categories")
+        self.t("Categorías de Temporales y Basura", "Junk & Temp Categories")
     }
     pub fn junk_detected(&self) -> &'static str {
-        self.t("Archivos detectados", "Detected Files")
+        self.t("Elementos detectados", "Detected Items")
     }
     pub fn safety_safe(&self) -> &'static str {
         self.t("SEGURO", "SAFE")
@@ -180,7 +184,7 @@ impl Tr {
         self.t("Grupos duplicados", "Duplicate groups")
     }
     pub fn wasted_space(&self) -> &'static str {
-        self.t("Espacio recuperable", "Reclaimable space")
+        self.t("Recuperable", "Reclaimable")
     }
 
     pub fn confirm_delete_title(&self) -> &'static str {
@@ -191,6 +195,9 @@ impl Tr {
     }
     pub fn confirm(&self) -> &'static str {
         self.t("Confirmar", "Confirm")
+    }
+    pub fn close(&self) -> &'static str {
+        self.t("Cerrar", "Close")
     }
 
     pub fn category_name(&self, cat: FileCategory) -> &'static str {

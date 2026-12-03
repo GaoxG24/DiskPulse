@@ -25,6 +25,13 @@ impl DriveInfo {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct QuickPlace {
+    pub label_es: &'static str,
+    pub label_en: &'static str,
+    pub path: PathBuf,
+}
+
 /// Discovers local drives and primary user directories across Windows, Linux, macOS, and Android.
 pub fn list_drives() -> Vec<DriveInfo> {
     let mut result = Vec::new();
@@ -34,9 +41,9 @@ pub fn list_drives() -> Vec<DriveInfo> {
         let primary = PathBuf::from("/storage/emulated/0");
         if primary.exists() {
             result.push(DriveInfo {
-                name: "Internal Storage".to_string(),
+                name: "Almacenamiento interno".to_string(),
                 mount_point: primary,
-                fs_type: "sdcardfs".to_string(),
+                fs_type: "android".to_string(),
                 total_bytes: 0,
                 available_bytes: 0,
                 is_removable: false,
@@ -74,7 +81,6 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 let fs = disk.file_system().to_string_lossy().to_string();
                 let mount_str = mount.to_string_lossy();
 
-                // Skip noisy internal pseudo-mounts on Linux
                 #[cfg(target_os = "linux")]
                 if mount_str.starts_with("/run/")
                     || mount_str.starts_with("/sys/")
@@ -86,8 +92,6 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     continue;
                 }
 
-                // Skip duplicate Btrfs subvolume mounts that report the same device & root space,
-                // keeping `/` and `/home` if distinct or `/` primarily.
                 #[cfg(target_os = "linux")]
                 if matches!(
                     mount_str.as_ref(),
@@ -108,8 +112,13 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 let raw_name = disk.name().to_string_lossy().to_string();
                 let display_name = if raw_name.trim().is_empty() {
                     mount_str.to_string()
+                } else if mount_str == "/" {
+                    format!("Disco Principal ({mount_str})")
                 } else {
-                    format!("{raw_name} ({mount_str})")
+                    mount
+                        .file_name()
+                        .map(|n| format!("{} ({mount_str})", n.to_string_lossy()))
+                        .unwrap_or_else(|| format!("{raw_name} ({mount_str})"))
                 };
 
                 result.push(DriveInfo {
@@ -124,7 +133,6 @@ pub fn list_drives() -> Vec<DriveInfo> {
             }
         }
 
-        // Prioritize primary root / local fixed drives first
         result.sort_by(|a, b| {
             a.is_cloud_or_virtual
                 .cmp(&b.is_cloud_or_virtual)
@@ -132,6 +140,99 @@ pub fn list_drives() -> Vec<DriveInfo> {
         });
 
         result
+    }
+}
+
+/// Returns standard Windows-style Quick Access user folders.
+pub fn list_quick_places() -> Vec<QuickPlace> {
+    let mut places = Vec::new();
+
+    #[cfg(target_os = "android")]
+    {
+        let root = PathBuf::from("/storage/emulated/0");
+        for (es, en, sub) in [
+            ("Descargas", "Downloads", "Download"),
+            ("Documentos", "Documents", "Documents"),
+            ("Imágenes", "Pictures", "Pictures"),
+            ("Música", "Music", "Music"),
+            ("DCIM / Cámara", "DCIM / Camera", "DCIM"),
+        ] {
+            let p = root.join(sub);
+            if p.exists() {
+                places.push(QuickPlace {
+                    label_es: es,
+                    label_en: en,
+                    path: p,
+                });
+            }
+        }
+        return places;
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(u) = directories::UserDirs::new() {
+            places.push(QuickPlace {
+                label_es: "Inicio",
+                label_en: "Home",
+                path: u.home_dir().to_path_buf(),
+            });
+            if let Some(d) = u.desktop_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Escritorio",
+                    label_en: "Desktop",
+                    path: d.to_path_buf(),
+                });
+            }
+            if let Some(d) = u.document_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Documentos",
+                    label_en: "Documents",
+                    path: d.to_path_buf(),
+                });
+            }
+            if let Some(d) = u.download_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Descargas",
+                    label_en: "Downloads",
+                    path: d.to_path_buf(),
+                });
+            }
+            if let Some(d) = u.picture_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Imágenes",
+                    label_en: "Pictures",
+                    path: d.to_path_buf(),
+                });
+            }
+            if let Some(d) = u.audio_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Música",
+                    label_en: "Music",
+                    path: d.to_path_buf(),
+                });
+            }
+            if let Some(d) = u.video_dir()
+                && d.exists()
+            {
+                places.push(QuickPlace {
+                    label_es: "Videos",
+                    label_en: "Videos",
+                    path: d.to_path_buf(),
+                });
+            }
+        }
+        places
     }
 }
 

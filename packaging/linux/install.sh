@@ -22,8 +22,9 @@ mkdir -p "$HOME/.local/bin"
 mkdir -p "$HOME/.local/share/applications"
 mkdir -p "$HOME/.local/share/icons/hicolor/256x256/apps"
 
-cp "$BIN_SRC" "$HOME/.local/bin/diskpulse"
-chmod +x "$HOME/.local/bin/diskpulse"
+cp -f "$BIN_SRC" "$HOME/.local/bin/diskpulse.tmp"
+chmod +x "$HOME/.local/bin/diskpulse.tmp"
+mv -f "$HOME/.local/bin/diskpulse.tmp" "$HOME/.local/bin/diskpulse"
 cp "$ICON_SRC" "$HOME/.local/share/icons/hicolor/256x256/apps/diskpulse.png"
 cp "$DESKTOP_SRC" "$HOME/.local/share/applications/diskpulse.desktop"
 
