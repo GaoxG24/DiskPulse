@@ -2,8 +2,6 @@ name: Build & Release DiskPulse
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -89,12 +87,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: android-actions/setup-android@v3
-      - name: Install Android NDK & cargo-apk
+      - name: Configure Android SDK/NDK & cargo-apk
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "ndk;27.2.12479018" "platforms;android-34" "build-tools;34.0.0"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR=$(ls -d "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          yes | "$SDKMGR" --licenses >/dev/null || true
+          "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_DIR/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-apk
       - name: Build & sign APK
         run: |
@@ -108,7 +109,7 @@ jobs:
           path: DiskPulse-android-arm64.apk
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-android.result == 'success')
     needs: [build-linux, build-windows, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
@@ -117,4 +118,6 @@ jobs:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
+          name: "DiskPulse ${{ github.ref_name }}"
+          generate_release_notes: true
           files: artifacts/**/*
