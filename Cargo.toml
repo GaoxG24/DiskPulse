@@ -60,7 +60,7 @@ panic = "abort"
 [package.metadata.android]
 package = "io.github.gaoxg24.diskpulse"
 apk_name = "DiskPulse"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
 assets = "assets"
 resources = "packaging/android/res"
 

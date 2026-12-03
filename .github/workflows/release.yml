@@ -86,7 +86,7 @@ jobs:
           java-version: "17"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
       - name: Configure Android SDK/NDK & cargo-apk
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -102,11 +102,14 @@ jobs:
           keytool -genkeypair -v -keystore release.keystore -alias diskpulse -keyalg RSA -keysize 2048 -validity 10000 -storepass diskpulse -keypass diskpulse -dname "CN=DiskPulse,O=OpenSource"
           CARGO_APK_RELEASE_KEYSTORE="$PWD/release.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="diskpulse" cargo apk build --release --lib
           APK_IN=$(find target -name "*.apk" | head -n 1)
-          cp "$APK_IN" DiskPulse-android-arm64.apk
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -p -f 4 "$APK_IN" aligned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks release.keystore --ks-pass pass:diskpulse --key-pass pass:diskpulse --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out DiskPulse-android-arm.apk aligned.apk
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c -p -v 4 DiskPulse-android-arm.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs DiskPulse-android-arm.apk
       - uses: actions/upload-artifact@v4
         with:
           name: DiskPulse-android-apk
-          path: DiskPulse-android-arm64.apk
+          path: DiskPulse-android-arm.apk
 
   publish-release:
     if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-android.result == 'success')
