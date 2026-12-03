@@ -156,6 +156,7 @@ fn build_rules() -> Vec<CategoryRule> {
     }
 
     // 2. Browser Caches (Cache directories ONLY, never profiles/passwords/history)
+    #[allow(unused_mut)]
     let mut browser_roots = Vec::new();
     #[cfg(target_os = "linux")]
     {
@@ -216,6 +217,7 @@ fn build_rules() -> Vec<CategoryRule> {
     }
 
     // 4. GPU Shaders & App Caches
+    #[allow(unused_mut)]
     let mut app_cache_roots = Vec::new();
     #[cfg(target_os = "linux")]
     {
@@ -233,6 +235,7 @@ fn build_rules() -> Vec<CategoryRule> {
     }
 
     // 5. Logs & Crash Dumps
+    #[allow(unused_mut)]
     let mut log_roots = Vec::new();
     #[cfg(target_os = "linux")]
     {
@@ -249,9 +252,10 @@ fn build_rules() -> Vec<CategoryRule> {
     {
         log_roots.push(home.join("Library/Logs"));
     }
-    let _ = &config_dir;
+    let _ = (&config_dir, &data_dir);
 
     // 6. Trash / Recycle Bin
+    #[allow(unused_mut)]
     let mut trash_roots = Vec::new();
     #[cfg(target_os = "linux")]
     {

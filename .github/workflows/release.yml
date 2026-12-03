@@ -99,10 +99,10 @@ jobs:
           cargo install cargo-apk
       - name: Build & sign APK
         run: |
-          cargo apk build --release
-          APK_IN=$(find target -name "*.apk" | head -n 1)
           keytool -genkeypair -v -keystore release.keystore -alias diskpulse -keyalg RSA -keysize 2048 -validity 10000 -storepass diskpulse -keypass diskpulse -dname "CN=DiskPulse,O=OpenSource"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks release.keystore --ks-pass pass:diskpulse --key-pass pass:diskpulse --out DiskPulse-android-arm64.apk "$APK_IN"
+          CARGO_APK_RELEASE_KEYSTORE="$PWD/release.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="diskpulse" cargo apk build --release
+          APK_IN=$(find target -name "*.apk" | head -n 1)
+          cp "$APK_IN" DiskPulse-android-arm64.apk
       - uses: actions/upload-artifact@v4
         with:
           name: DiskPulse-android-apk

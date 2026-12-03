@@ -8,6 +8,7 @@ pub mod utils;
 
 use app::DiskPulseApp;
 
+#[cfg(not(target_os = "android"))]
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 #[cfg(not(target_os = "android"))]
