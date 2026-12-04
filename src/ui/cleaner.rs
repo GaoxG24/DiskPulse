@@ -6,9 +6,9 @@ use std::sync::mpsc::{self, Receiver};
 use egui::{CornerRadius, Margin, RichText, Stroke};
 
 use crate::i18n::{Lang, Tr};
-use crate::platform::actions;
+use crate::platform::{actions, android_perm};
 use crate::scanner::cleaner::{JunkProgress, JunkScanResult, SafetyLevel, run_junk_scan};
-use crate::theme::{Palette, draw_pill};
+use crate::theme::{Palette, draw_pill, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
 
@@ -110,14 +110,10 @@ impl CleanerState {
                 ui.horizontal_wrapped(|ui| {
                     if self.scanning {
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.stop())
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.danger),
-                            )
+                            .add(solid_button(
+                                RichText::new(tr.stop()).strong().color(egui::Color32::WHITE),
+                                palette.danger,
+                            ))
                             .clicked()
                         {
                             self.stop_scan();
@@ -134,17 +130,17 @@ impl CleanerState {
                         );
                         ui.ctx().request_repaint();
                     } else if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr.scan())
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
+                        .add(solid_button(
+                            RichText::new(tr.scan()).strong().color(egui::Color32::WHITE),
+                            palette.accent,
+                        ))
                         .clicked()
                     {
-                        self.start_scan(ui.ctx());
+                        if cfg!(target_os = "android") && !android_perm::has_all_files_access() {
+                            cmds.push(AppCommand::RequestAndroidStoragePerm);
+                        } else {
+                            self.start_scan(ui.ctx());
+                        }
                     }
 
                     if let Some(res) = &self.result {
@@ -173,16 +169,16 @@ impl CleanerState {
                         if ui
                             .add_enabled(
                                 sel_count > 0,
-                                egui::Button::new(
+                                solid_button(
                                     RichText::new(tr.clean_selected())
                                         .strong()
                                         .color(egui::Color32::WHITE),
-                                )
-                                .fill(if sel_count > 0 {
-                                    palette.danger
-                                } else {
-                                    palette.surface_alt
-                                }),
+                                    if sel_count > 0 {
+                                        palette.danger
+                                    } else {
+                                        palette.surface_alt
+                                    },
+                                ),
                             )
                             .clicked()
                         {

@@ -484,12 +484,13 @@ dependencies = [
 
 [[package]]
 name = "diskpulse"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "directories",
  "eframe",
  "egui",
+ "jni",
  "jwalk",
  "libc",
  "opener",

@@ -208,7 +208,13 @@ impl DuplicatesState {
                         ))
                         .clicked()
                     {
-                        self.start_scan(ui.ctx());
+                        if cfg!(target_os = "android")
+                            && !crate::platform::android_perm::has_all_files_access()
+                        {
+                            cmds.push(AppCommand::RequestAndroidStoragePerm);
+                        } else {
+                            self.start_scan(ui.ctx());
+                        }
                     }
 
                     ui.checkbox(&mut self.stay_on_fs, tr.stay_on_fs());

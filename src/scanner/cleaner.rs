@@ -199,8 +199,10 @@ fn build_rules() -> Vec<CategoryRule> {
         }
     }
 
-    // 3. Package Managers, Build & Dev Caches
+    // 3. Package Managers, Build & Dev Caches (desktop only)
+    #[allow(unused_mut)]
     let mut dev_roots = Vec::new();
+    #[cfg(not(target_os = "android"))]
     for p in [
         cache_dir.join("yay"),
         cache_dir.join("paru"),
@@ -358,6 +360,9 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
     for rule in rules {
         if cancel.load(Ordering::Relaxed) {
             break;
+        }
+        if rule.roots.is_empty() {
+            continue;
         }
         let mut items = Vec::new();
         let mut cat_total = 0u64;

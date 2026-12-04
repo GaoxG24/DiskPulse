@@ -232,6 +232,7 @@ pub fn is_protected_dir(path: &Path) -> bool {
             || lower.starts_with("/storage/emulated/0/android/")
             || lower.contains("/android/data")
             || lower.contains("/android/obb")
+            || lower.contains("/android/media")
         {
             return true;
         }

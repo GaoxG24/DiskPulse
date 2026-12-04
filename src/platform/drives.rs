@@ -42,7 +42,11 @@ fn android_statvfs(path: &std::path::Path) -> (u64, u64) {
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     let rc = unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) };
     if rc == 0 {
-        let frsize = stat.f_frsize as u64;
+        let frsize = if stat.f_frsize > 0 {
+            stat.f_frsize as u64
+        } else {
+            stat.f_bsize as u64
+        };
         let total = (stat.f_blocks as u64).saturating_mul(frsize);
         let avail = (stat.f_bavail as u64).saturating_mul(frsize);
         (total, avail)

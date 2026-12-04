@@ -761,7 +761,13 @@ impl ExplorerState {
                                 ))
                                 .clicked()
                             {
-                                self.start_size_scan(ui.ctx(), cur_dir.clone());
+                                if cfg!(target_os = "android")
+                                    && !crate::platform::android_perm::has_all_files_access()
+                                {
+                                    cmds.push(AppCommand::RequestAndroidStoragePerm);
+                                } else {
+                                    self.start_size_scan(ui.ctx(), cur_dir.clone());
+                                }
                             }
 
                             ui.checkbox(
@@ -827,7 +833,8 @@ impl ExplorerState {
             }
         }
 
-        self.show_modals(ui.ctx(), tr, palette, cmds);
+        let modal_w = (avail_w - 24.0).clamp(240.0, 420.0);
+        self.show_modals(ui.ctx(), modal_w, tr, palette, cmds);
     }
 
     fn jump_to_address_input(&mut self) {
@@ -898,8 +905,10 @@ impl ExplorerState {
                             draw_card(ui, qa_w, 9, palette, |ui| {
                                 ui.horizontal(|ui| {
                                     draw_folder_icon(ui, 18.0, palette.folder_amber);
+                                    let btn_w = (ui.available_width() - 4.0).max(60.0);
                                     if ui
-                                        .add(
+                                        .add_sized(
+                                            [btn_w, 24.0],
                                             egui::Button::new(RichText::new(lbl).strong())
                                                 .frame(false)
                                                 .truncate(),
@@ -1299,7 +1308,7 @@ impl ExplorerState {
                 let mut nav_target: Option<PathBuf> = None;
                 let mut open_file_target: Option<PathBuf> = None;
                 let mut ctx_action: Option<ContextAction> = None;
-                let row_h = if cfg!(target_os = "android") { 32.0 } else { 26.0 };
+                let row_h = if cfg!(target_os = "android") { 36.0 } else { 26.0 };
 
                 egui::ScrollArea::vertical()
                     .id_salt("explorer_details_scroll")
@@ -1352,9 +1361,14 @@ impl ExplorerState {
                                             .truncate(),
                                         );
                                         if resp.clicked() {
-                                            if cfg!(target_os = "android") && row.is_dir {
-                                                // On mobile touchscreens, single tap enters folder; use checkbox to select!
-                                                nav_target = Some(row.path.clone());
+                                            if cfg!(target_os = "android") {
+                                                if row.is_dir {
+                                                    nav_target = Some(row.path.clone());
+                                                } else if is_sel {
+                                                    self.selected_paths.remove(&row.path);
+                                                } else {
+                                                    self.selected_paths.insert(row.path.clone());
+                                                }
                                             } else {
                                                 let ctrl = ui
                                                     .input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -1798,6 +1812,7 @@ impl ExplorerState {
     fn show_modals(
         &mut self,
         ctx: &egui::Context,
+        modal_w: f32,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -1810,7 +1825,7 @@ impl ExplorerState {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_max_width(340.0);
+                    ui.set_max_width(modal_w.min(360.0));
                     ui.label(match tr.lang {
                         Lang::Es => "Nombre de la nueva carpeta:",
                         Lang::En => "New folder name:",
@@ -1860,7 +1875,7 @@ impl ExplorerState {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_max_width(360.0);
+                    ui.set_max_width(modal_w.min(360.0));
                     ui.label(match tr.lang {
                         Lang::Es => "Nuevo nombre:",
                         Lang::En => "New name:",
@@ -1909,7 +1924,7 @@ impl ExplorerState {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_max_width(420.0);
+                    ui.set_max_width(modal_w);
                     ui.label(RichText::new(&info.name).size(15.0).strong());
                     ui.separator();
                     ui.label(format!(
@@ -1952,7 +1967,7 @@ impl ExplorerState {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_max_width(400.0);
+                    ui.set_max_width(modal_w);
                     ui.label(RichText::new(err).color(palette.danger));
                     ui.add_space(8.0);
                     if ui.add(outline_button(tr.close())).clicked() {

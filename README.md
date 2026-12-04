@@ -2,7 +2,7 @@
 
 **DiskPulse** es un administrador de archivos, analizador de espacio en disco, limpiador de basura y buscador de duplicados gratuito y de código abierto (licencia **MIT**) escrito en **Rust** puro (`eframe`/`egui`), optimizado para consumir poca memoria RAM (~25–45 MB de datos) y funcionar en **Windows**, **Linux**, **macOS** y **Android**.
 
-## Características principales (v0.2.2)
+## Características principales (v0.2.3)
 
 - **Explorador de Archivos estilo Windows**:
   - Panel lateral izquierdo con **Acceso rápido** (*Este equipo*, *Inicio*, *Documentos*, *Descargas*, *Imágenes*, *Música*, *Videos*), **Dispositivos y unidades** y **Herramientas**.
