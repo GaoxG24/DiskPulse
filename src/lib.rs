@@ -37,6 +37,7 @@ pub fn run_desktop() -> eframe::Result<()> {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let app_handle = app.clone();
     let options = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()
@@ -44,6 +45,6 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let _ = eframe::run_native(
         "DiskPulse",
         options,
-        Box::new(|cc| Ok(Box::new(DiskPulseApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(DiskPulseApp::new_android(cc, app_handle)))),
     );
 }

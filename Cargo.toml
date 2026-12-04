@@ -1,6 +1,6 @@
 [package]
 name = "diskpulse"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
 description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."
@@ -67,6 +67,7 @@ resources = "packaging/android/res"
 [package.metadata.android.application]
 label = "DiskPulse"
 icon = "@mipmap/ic_launcher"
+theme = "@style/DiskPulseTheme"
 
 [package.metadata.android.sdk]
 min_sdk_version = 24

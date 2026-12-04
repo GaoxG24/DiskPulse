@@ -69,6 +69,8 @@ pub struct DiskPulseApp {
     deleting: bool,
     delete_rx: Option<Receiver<DeleteDone>>,
     theme_applied: bool,
+    #[cfg(target_os = "android")]
+    android_app: Option<winit::platform::android::activity::AndroidApp>,
 }
 
 impl DiskPulseApp {
@@ -97,7 +99,51 @@ impl DiskPulseApp {
             deleting: false,
             delete_rx: None,
             theme_applied: false,
+            #[cfg(target_os = "android")]
+            android_app: None,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn new_android(
+        cc: &eframe::CreationContext<'_>,
+        android_app: winit::platform::android::activity::AndroidApp,
+    ) -> Self {
+        let mut instance = Self::new(cc);
+        instance.android_app = Some(android_app);
+        instance
+    }
+
+    fn safe_insets_dp(&self, ctx: &egui::Context) -> (f32, f32, f32, f32) {
+        let sa = ctx.input(|i| i.safe_area_insets());
+        #[allow(unused_mut)]
+        let (mut top, mut bottom, mut left, mut right) = (
+            sa.0.top.max(0.0),
+            sa.0.bottom.max(0.0),
+            sa.0.left.max(0.0),
+            sa.0.right.max(0.0),
+        );
+
+        #[cfg(target_os = "android")]
+        if let Some(app) = &self.android_app {
+            let ppp = ctx.pixels_per_point().max(1.0);
+            let cr = app.content_rect();
+            let win_sz = app
+                .native_window()
+                .map(|w| (w.width() as i32, w.height() as i32));
+            top = top.max(((cr.top.max(0) as f32) / ppp).clamp(0.0, 120.0));
+            left = left.max(((cr.left.max(0) as f32) / ppp).clamp(0.0, 120.0));
+            if let Some((ww, wh)) = win_sz {
+                if cr.bottom > 0 && wh > cr.bottom {
+                    bottom = bottom.max((((wh - cr.bottom) as f32) / ppp).clamp(0.0, 120.0));
+                }
+                if cr.right > 0 && ww > cr.right {
+                    right = right.max((((ww - cr.right) as f32) / ppp).clamp(0.0, 120.0));
+                }
+            }
+        }
+
+        (top, bottom, left, right)
     }
 
     fn execute_delete(&mut self, ctx: &egui::Context, req: PendingDelete) {
@@ -396,6 +442,38 @@ impl eframe::App for DiskPulseApp {
         let tr = Tr::new(self.lang);
         let mut cmds = Vec::new();
         let narrow_window = ui.available_width() < 780.0;
+
+        let (safe_top, safe_bottom, safe_left, safe_right) = self.safe_insets_dp(ui.ctx());
+        if safe_top > 0.0 {
+            egui::Panel::top("safe_top_inset")
+                .exact_size(safe_top)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(palette.header_bg).inner_margin(Margin::ZERO))
+                .show(ui, |_| {});
+        }
+        if safe_bottom > 0.0 {
+            egui::Panel::bottom("safe_bottom_inset")
+                .exact_size(safe_bottom)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(palette.header_bg).inner_margin(Margin::ZERO))
+                .show(ui, |_| {});
+        }
+        if safe_left > 0.0 {
+            egui::Panel::left("safe_left_inset")
+                .exact_size(safe_left)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(palette.bg).inner_margin(Margin::ZERO))
+                .show(ui, |_| {});
+        }
+        if safe_right > 0.0 {
+            egui::Panel::right("safe_right_inset")
+                .exact_size(safe_right)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(palette.bg).inner_margin(Margin::ZERO))
+                .show(ui, |_| {});
+        }
 
         // Top Windows-style Menu & Module Bar
         egui::Panel::top("top_header")
