@@ -11,7 +11,8 @@ use crate::platform::actions;
 use crate::platform::drives::{DriveInfo, QuickPlace};
 use crate::scanner::disk::{DiskScanProgress, DiskScanResult, run_disk_scan};
 use crate::theme::{
-    Palette, draw_bar, draw_drive_icon, draw_file_icon, draw_folder_icon, draw_pill, usage_color,
+    Palette, draw_bar, draw_card, draw_drive_icon, draw_file_icon, draw_folder_icon, draw_pill,
+    outline_button, solid_button, usage_color,
 };
 use crate::ui::AppCommand;
 use crate::utils::{
@@ -91,16 +92,14 @@ pub struct ExplorerState {
     pasting: bool,
     paste_rx: Option<Receiver<PasteDone>>,
 
-    // Integrated disk-size analysis
     pub scanning: bool,
     cancel_flag: Option<Arc<AtomicBool>>,
     progress: DiskScanProgress,
     scan_rx: Option<Receiver<DiskScanResult>>,
     pub scan_result: Option<DiskScanResult>,
-    folder_size_cache: HashMap<PathBuf, (u64, u64)>,
+    folder_size_cache: HashMap<PathBuf, u64>,
     pub sub_tab: ExplorerSubTab,
 
-    // Modals (New Folder, Rename, Properties, Error)
     new_folder_open: bool,
     new_folder_name: String,
     rename_target: Option<PathBuf>,
@@ -220,7 +219,7 @@ impl ExplorerState {
                         FileCategory::from_path(&path)
                     };
                     let size = if is_dir {
-                        self.folder_size_cache.get(&path).map(|(sz, _)| *sz)
+                        self.folder_size_cache.get(&path).copied()
                     } else {
                         Some(meta.len())
                     };
@@ -240,7 +239,6 @@ impl ExplorerState {
             }
         }
         self.entries = rows;
-        // Drop selections that no longer exist
         let existing: HashSet<&PathBuf> = self.entries.iter().map(|r| &r.path).collect();
         self.selected_paths.retain(|p| existing.contains(p));
     }
@@ -282,8 +280,7 @@ impl ExplorerState {
         };
         for id in 0..res.nodes.len() {
             let p = res.node_path(id as u32);
-            let n = &res.nodes[id];
-            self.folder_size_cache.insert(p, (n.total_size, n.file_count));
+            self.folder_size_cache.insert(p, res.nodes[id].total_size);
         }
     }
 
@@ -388,7 +385,6 @@ impl ExplorerState {
                 total = total.saturating_add(row.size.unwrap_or(0));
             }
         }
-        // Fallback for items selected in Top Largest Files tab
         if paths.is_empty() && !self.selected_paths.is_empty() {
             for p in &self.selected_paths {
                 paths.push(p.clone());
@@ -409,99 +405,184 @@ impl ExplorerState {
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
     ) {
-        // 1. Windows-style Navigation & Address Bar
+        let avail_w = ui.available_width().max(260.0);
+        let compact = avail_w < 680.0;
+
+        // 1. Sleek Windows Explorer Navigation & Address Bar
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(8, 6))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 7))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(!self.back_stack.is_empty(), egui::Button::new(format!("< {}", tr.back())))
-                        .clicked()
-                    {
-                        self.go_back();
-                    }
-                    if ui
-                        .add_enabled(!self.forward_stack.is_empty(), egui::Button::new(format!("{} >", tr.forward())))
-                        .clicked()
-                    {
-                        self.go_forward();
-                    }
-                    if ui
-                        .add_enabled(
-                            matches!(self.location, ExplorerLocation::Folder(_)),
-                            egui::Button::new(format!("^ {}", tr.up())),
-                        )
-                        .clicked()
-                    {
-                        self.go_up();
-                    }
-                    if ui.button(tr.refresh()).clicked() {
-                        self.reload_entries();
-                    }
-                    if ui.button(tr.browse()).clicked()
-                        && let Some(folder) = actions::pick_folder()
-                    {
-                        self.navigate_to(ExplorerLocation::Folder(folder), true);
-                    }
+                ui.vertical(|ui| {
+                    ui.set_width((avail_w - 22.0).max(200.0));
 
-                    // Address input adapts cleanly to remaining space
-                    let addr_w = (ui.available_width() - 250.0).max(160.0);
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.address_input)
-                            .desired_width(addr_w),
-                    );
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        self.jump_to_address_input();
-                    }
-                    if ui.button("Ir").clicked() {
-                        self.jump_to_address_input();
-                    }
-
-                    let search_w = ui.available_width().clamp(110.0, 210.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.search_text)
-                            .desired_width(search_w)
-                            .hint_text(match tr.lang {
-                                Lang::Es => "Buscar aquí...",
-                                Lang::En => "Search here...",
-                            }),
-                    );
-                });
-
-                // Clickable Breadcrumbs when inside a folder
-                if let ExplorerLocation::Folder(cur) = &self.location {
-                    let cur_clone = cur.clone();
-                    ui.add_space(2.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button(tr.this_pc()).clicked() {
-                            self.navigate_to(ExplorerLocation::ThisPc, true);
-                            return;
-                        }
-                        let mut acc = PathBuf::new();
-                        for comp in cur_clone.components() {
-                            acc.push(comp.as_os_str());
-                            let label = comp.as_os_str().to_string_lossy().to_string();
-                            let shown = if label == "/" || label == "\\" {
-                                label
-                            } else {
-                                format!("> {label}")
-                            };
-                            let target = acc.clone();
-                            if ui.small_button(shown).clicked() {
-                                self.navigate_to(ExplorerLocation::Folder(target), true);
-                                break;
+                    if compact {
+                        // Mobile / narrow: neat 2-row nav bar
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(!self.back_stack.is_empty(), outline_button("<"))
+                                .on_hover_text(tr.back())
+                                .clicked()
+                            {
+                                self.go_back();
                             }
+                            if ui
+                                .add_enabled(!self.forward_stack.is_empty(), outline_button(">"))
+                                .on_hover_text(tr.forward())
+                                .clicked()
+                            {
+                                self.go_forward();
+                            }
+                            if ui
+                                .add_enabled(
+                                    matches!(self.location, ExplorerLocation::Folder(_)),
+                                    outline_button("^"),
+                                )
+                                .on_hover_text(tr.up())
+                                .clicked()
+                            {
+                                self.go_up();
+                            }
+                            if ui.add(outline_button(tr.refresh())).clicked() {
+                                self.reload_entries();
+                            }
+                            if !cfg!(target_os = "android")
+                                && ui.add(outline_button(tr.browse())).clicked()
+                                && let Some(folder) = actions::pick_folder()
+                            {
+                                self.navigate_to(ExplorerLocation::Folder(folder), true);
+                            }
+                        });
+
+                        ui.horizontal(|ui| {
+                            let row_w = ui.available_width();
+                            let addr_w = (row_w - 50.0).max(120.0);
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.address_input)
+                                    .desired_width(addr_w),
+                            );
+                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                self.jump_to_address_input();
+                            }
+                            if ui.add(outline_button("Ir")).clicked() {
+                                self.jump_to_address_input();
+                            }
+                        });
+
+                        if matches!(self.location, ExplorerLocation::Folder(_)) {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.search_text)
+                                    .desired_width(ui.available_width())
+                                    .hint_text(match tr.lang {
+                                        Lang::Es => "Buscar en esta carpeta...",
+                                        Lang::En => "Search this folder...",
+                                    }),
+                            );
                         }
-                    });
-                }
+                    } else {
+                        // Desktop: single clean Windows Explorer bar
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(!self.back_stack.is_empty(), outline_button("<"))
+                                .on_hover_text(tr.back())
+                                .clicked()
+                            {
+                                self.go_back();
+                            }
+                            if ui
+                                .add_enabled(!self.forward_stack.is_empty(), outline_button(">"))
+                                .on_hover_text(tr.forward())
+                                .clicked()
+                            {
+                                self.go_forward();
+                            }
+                            if ui
+                                .add_enabled(
+                                    matches!(self.location, ExplorerLocation::Folder(_)),
+                                    outline_button("^"),
+                                )
+                                .on_hover_text(tr.up())
+                                .clicked()
+                            {
+                                self.go_up();
+                            }
+                            if ui.add(outline_button(tr.refresh())).clicked() {
+                                self.reload_entries();
+                            }
+
+                            let remaining = ui.available_width();
+                            let search_w = if matches!(self.location, ExplorerLocation::Folder(_)) {
+                                180.0
+                            } else {
+                                0.0
+                            };
+                            let browse_w = 115.0;
+                            let addr_w = (remaining - search_w - browse_w - 64.0).max(140.0);
+
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.address_input)
+                                    .desired_width(addr_w),
+                            );
+                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                self.jump_to_address_input();
+                            }
+                            if ui.add(outline_button("Ir")).clicked() {
+                                self.jump_to_address_input();
+                            }
+
+                            if search_w > 0.0 {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.search_text)
+                                        .desired_width(search_w)
+                                        .hint_text(match tr.lang {
+                                            Lang::Es => "Buscar aquí...",
+                                            Lang::En => "Search here...",
+                                        }),
+                                );
+                            }
+
+                            if ui.add(outline_button(tr.browse())).clicked()
+                                && let Some(folder) = actions::pick_folder()
+                            {
+                                self.navigate_to(ExplorerLocation::Folder(folder), true);
+                            }
+                        });
+                    }
+
+                    // Clickable Breadcrumbs when inside a folder
+                    if let ExplorerLocation::Folder(cur) = &self.location {
+                        let cur_clone = cur.clone();
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.small_button(tr.this_pc()).clicked() {
+                                self.navigate_to(ExplorerLocation::ThisPc, true);
+                                return;
+                            }
+                            let mut acc = PathBuf::new();
+                            for comp in cur_clone.components() {
+                                acc.push(comp.as_os_str());
+                                let label = comp.as_os_str().to_string_lossy().to_string();
+                                let shown = if label == "/" || label == "\\" {
+                                    label
+                                } else {
+                                    format!("> {label}")
+                                };
+                                let target = acc.clone();
+                                if ui.small_button(shown).clicked() {
+                                    self.navigate_to(ExplorerLocation::Folder(target), true);
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                });
             });
 
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
-        // 2. Classic Windows Action Command Bar (always wraps cleanly so buttons NEVER clip!)
+        // 2. Classic Windows Action Command Bar (when browsing a folder)
         if let ExplorerLocation::Folder(cur_dir) = self.location.clone() {
             let (sel_paths, sel_bytes) = self.selection_summary();
             let sel_count = sel_paths.len();
@@ -509,199 +590,193 @@ impl ExplorerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(8, 6))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::symmetric(10, 6))
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(format!("+ {}", tr.new_folder())).clicked() {
-                            self.new_folder_name = match tr.lang {
-                                Lang::Es => "Nueva carpeta".to_string(),
-                                Lang::En => "New folder".to_string(),
-                            };
-                            self.new_folder_open = true;
-                        }
-
-                        if ui
-                            .add_enabled(sel_count > 0, egui::Button::new(tr.copy()))
-                            .clicked()
-                        {
-                            self.clipboard = Some(Clipboard {
-                                paths: sel_paths.clone(),
-                                cut: false,
-                            });
-                            cmds.push(AppCommand::SetStatus(format!(
-                                "Copiado(s): {sel_count} elemento(s)"
-                            )));
-                        }
-                        if ui
-                            .add_enabled(sel_count > 0, egui::Button::new(tr.cut()))
-                            .clicked()
-                        {
-                            self.clipboard = Some(Clipboard {
-                                paths: sel_paths.clone(),
-                                cut: true,
-                            });
-                            cmds.push(AppCommand::SetStatus(format!(
-                                "Cortado(s): {sel_count} elemento(s)"
-                            )));
-                        }
-                        if ui
-                            .add_enabled(
-                                self.clipboard.is_some() && !self.pasting,
-                                egui::Button::new(tr.paste()),
-                            )
-                            .clicked()
-                        {
-                            self.start_paste(ui.ctx(), cur_dir.clone());
-                        }
-                        if ui
-                            .add_enabled(sel_count == 1, egui::Button::new(tr.rename()))
-                            .clicked()
-                            && let Some(p) = sel_paths.first()
-                        {
-                            self.rename_input = p
-                                .file_name()
-                                .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_default();
-                            self.rename_target = Some(p.clone());
-                        }
-                        if ui
-                            .add_enabled(sel_count == 1, egui::Button::new(tr.open()))
-                            .clicked()
-                            && let Some(p) = sel_paths.first()
-                        {
-                            self.open_entry(p, cmds);
-                        }
-                        if ui.button(tr.open_system()).clicked()
-                            && let Err(e) = actions::open_location(&cur_dir)
-                        {
-                            self.error_dialog = Some(e);
-                        }
-
-                        ui.separator();
-
-                        // Prominent Windows-style Delete & Trash buttons (NEVER hidden off-screen!)
-                        if !cfg!(target_os = "android")
-                            && ui
-                                .add_enabled(
-                                    sel_count > 0,
-                                    egui::Button::new(
-                                        RichText::new(if sel_count > 0 {
-                                            format!("{} ({sel_count})", tr.move_to_trash())
-                                        } else {
-                                            tr.move_to_trash().to_string()
-                                        })
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(if sel_count > 0 {
-                                        palette.warning
-                                    } else {
-                                        palette.surface_alt
-                                    }),
-                                )
-                                .clicked()
-                        {
-                            let desc = if sel_count == 1 {
-                                sel_paths[0].to_string_lossy().to_string()
-                            } else {
-                                format!("{sel_count} elementos seleccionados")
-                            };
-                            cmds.push(AppCommand::PromptDelete {
-                                paths: sel_paths.clone(),
-                                total_bytes: sel_bytes,
-                                to_trash: true,
-                                description: desc,
-                            });
-                        }
-
-                        if ui
-                            .add_enabled(
-                                sel_count > 0,
-                                egui::Button::new(
-                                    RichText::new(if sel_count > 0 {
-                                        format!("{} ({sel_count})", tr.delete_perm())
-                                    } else {
-                                        tr.delete_perm().to_string()
-                                    })
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                                )
-                                .fill(if sel_count > 0 {
-                                    palette.danger
-                                } else {
-                                    palette.surface_alt
-                                }),
-                            )
-                            .clicked()
-                        {
-                            let desc = if sel_count == 1 {
-                                sel_paths[0].to_string_lossy().to_string()
-                            } else {
-                                format!("{sel_count} elementos seleccionados")
-                            };
-                            cmds.push(AppCommand::PromptDelete {
-                                paths: sel_paths.clone(),
-                                total_bytes: sel_bytes,
-                                to_trash: false,
-                                description: desc,
-                            });
-                        }
-
-                        ui.separator();
-
-                        if self.scanning {
+                    ui.vertical(|ui| {
+                        ui.set_width((avail_w - 22.0).max(200.0));
+                        ui.horizontal_wrapped(|ui| {
                             if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(tr.stop())
-                                            .strong()
-                                            .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(palette.danger),
+                                .add(outline_button(format!("+ {}", tr.new_folder())))
+                                .clicked()
+                            {
+                                self.new_folder_name = match tr.lang {
+                                    Lang::Es => "Nueva carpeta".to_string(),
+                                    Lang::En => "New folder".to_string(),
+                                };
+                                self.new_folder_open = true;
+                            }
+
+                            if ui
+                                .add_enabled(sel_count > 0, outline_button(tr.copy()))
+                                .clicked()
+                            {
+                                self.clipboard = Some(Clipboard {
+                                    paths: sel_paths.clone(),
+                                    cut: false,
+                                });
+                                cmds.push(AppCommand::SetStatus(format!(
+                                    "Copiado(s): {sel_count} elemento(s)"
+                                )));
+                            }
+                            if ui
+                                .add_enabled(sel_count > 0, outline_button(tr.cut()))
+                                .clicked()
+                            {
+                                self.clipboard = Some(Clipboard {
+                                    paths: sel_paths.clone(),
+                                    cut: true,
+                                });
+                                cmds.push(AppCommand::SetStatus(format!(
+                                    "Cortado(s): {sel_count} elemento(s)"
+                                )));
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.clipboard.is_some() && !self.pasting,
+                                    outline_button(tr.paste()),
                                 )
                                 .clicked()
                             {
-                                self.stop_scan();
+                                self.start_paste(ui.ctx(), cur_dir.clone());
                             }
-                            ui.spinner();
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} ({})",
-                                    format_count(self.progress.scanned_files.load(Ordering::Relaxed)),
-                                    format_bytes(self.progress.scanned_bytes.load(Ordering::Relaxed))
-                                ))
-                                .size(12.0)
-                                .color(palette.accent),
-                            );
-                            ui.ctx().request_repaint();
-                        } else if ui
-                            .add(
-                                egui::Button::new(
+                            if ui
+                                .add_enabled(sel_count == 1, outline_button(tr.rename()))
+                                .clicked()
+                                && let Some(p) = sel_paths.first()
+                            {
+                                self.rename_input = p
+                                    .file_name()
+                                    .map(|s| s.to_string_lossy().to_string())
+                                    .unwrap_or_default();
+                                self.rename_target = Some(p.clone());
+                            }
+                            if !cfg!(target_os = "android")
+                                && ui.add(outline_button(tr.open_system())).clicked()
+                                && let Err(e) = actions::open_location(&cur_dir)
+                            {
+                                self.error_dialog = Some(e);
+                            }
+
+                            if !cfg!(target_os = "android")
+                                && ui
+                                    .add_enabled(
+                                        sel_count > 0,
+                                        solid_button(
+                                            RichText::new(if sel_count > 0 {
+                                                format!("{} ({sel_count})", tr.move_to_trash())
+                                            } else {
+                                                tr.move_to_trash().to_string()
+                                            })
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                            if sel_count > 0 {
+                                                palette.warning
+                                            } else {
+                                                palette.surface_alt
+                                            },
+                                        ),
+                                    )
+                                    .clicked()
+                            {
+                                let desc = if sel_count == 1 {
+                                    sel_paths[0].to_string_lossy().to_string()
+                                } else {
+                                    format!("{sel_count} elementos seleccionados")
+                                };
+                                cmds.push(AppCommand::PromptDelete {
+                                    paths: sel_paths.clone(),
+                                    total_bytes: sel_bytes,
+                                    to_trash: true,
+                                    description: desc,
+                                });
+                            }
+
+                            if ui
+                                .add_enabled(
+                                    sel_count > 0,
+                                    solid_button(
+                                        RichText::new(if sel_count > 0 {
+                                            format!("{} ({sel_count})", tr.delete_perm())
+                                        } else {
+                                            tr.delete_perm().to_string()
+                                        })
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                        if sel_count > 0 {
+                                            palette.danger
+                                        } else {
+                                            palette.surface_alt
+                                        },
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                let desc = if sel_count == 1 {
+                                    sel_paths[0].to_string_lossy().to_string()
+                                } else {
+                                    format!("{sel_count} elementos seleccionados")
+                                };
+                                cmds.push(AppCommand::PromptDelete {
+                                    paths: sel_paths.clone(),
+                                    total_bytes: sel_bytes,
+                                    to_trash: false,
+                                    description: desc,
+                                });
+                            }
+
+                            if self.scanning {
+                                if ui
+                                    .add(solid_button(
+                                        RichText::new(tr.stop())
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                        palette.danger,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.stop_scan();
+                                }
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} ({})",
+                                        format_count(
+                                            self.progress.scanned_files.load(Ordering::Relaxed)
+                                        ),
+                                        format_bytes(
+                                            self.progress.scanned_bytes.load(Ordering::Relaxed)
+                                        )
+                                    ))
+                                    .size(12.0)
+                                    .color(palette.accent),
+                                );
+                                ui.ctx().request_repaint();
+                            } else if ui
+                                .add(solid_button(
                                     RichText::new(tr.calc_sizes())
                                         .strong()
                                         .color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.accent),
-                            )
-                            .clicked()
-                        {
-                            self.start_size_scan(ui.ctx(), cur_dir.clone());
-                        }
+                                    palette.accent,
+                                ))
+                                .clicked()
+                            {
+                                self.start_size_scan(ui.ctx(), cur_dir.clone());
+                            }
 
-                        ui.checkbox(
-                            &mut self.show_hidden,
-                            match tr.lang {
-                                Lang::Es => "Ocultos",
-                                Lang::En => "Hidden",
-                            },
-                        )
-                        .changed()
-                        .then(|| self.reload_entries());
+                            ui.checkbox(
+                                &mut self.show_hidden,
+                                match tr.lang {
+                                    Lang::Es => "Ocultos",
+                                    Lang::En => "Hidden",
+                                },
+                            )
+                            .changed()
+                            .then(|| self.reload_entries());
+                        });
                     });
                 });
 
-            // Keyboard shortcuts when user isn't typing in a text box
             if !ui.ctx().egui_wants_keyboard_input() {
                 let (del_pressed, shift_held, f2_pressed, f5_pressed, back_pressed) =
                     ui.input(|i| {
@@ -739,10 +814,10 @@ impl ExplorerState {
                 }
             }
 
-            ui.add_space(4.0);
+            ui.add_space(6.0);
         }
 
-        // 3. Main Content: This PC or Folder Details
+        // 3. Main Content
         match self.location.clone() {
             ExplorerLocation::ThisPc => {
                 self.show_this_pc(ui, drives, quick_places, tr, palette, cmds);
@@ -752,15 +827,12 @@ impl ExplorerState {
             }
         }
 
-        // 4. Modals (New Folder, Rename, Properties, Errors)
         self.show_modals(ui.ctx(), tr, palette, cmds);
     }
 
     fn jump_to_address_input(&mut self) {
         let trimmed = self.address_input.trim();
-        if trimmed.eq_ignore_ascii_case("este equipo")
-            || trimmed.eq_ignore_ascii_case("this pc")
-        {
+        if trimmed.eq_ignore_ascii_case("este equipo") || trimmed.eq_ignore_ascii_case("this pc") {
             self.navigate_to(ExplorerLocation::ThisPc, true);
             return;
         }
@@ -792,7 +864,9 @@ impl ExplorerState {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Quick Access Folders (Windows Explorer "Acceso rápido")
+                let avail_w = (ui.available_width() - 8.0).max(240.0);
+
+                // Section 1: Quick Access in a clean responsive grid (NEVER overflows!)
                 ui.label(
                     RichText::new(tr.quick_access())
                         .size(15.0)
@@ -801,24 +875,34 @@ impl ExplorerState {
                 );
                 ui.add_space(4.0);
 
-                ui.horizontal_wrapped(|ui| {
-                    for qp in quick_places {
-                        let lbl = match tr.lang {
-                            Lang::Es => qp.label_es,
-                            Lang::En => qp.label_en,
-                        };
-                        let resp = egui::Frame::new()
-                            .fill(palette.surface)
-                            .stroke(Stroke::new(1.0, palette.border))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::symmetric(12, 8))
-                            .show(ui, |ui| {
+                let qa_cols = if avail_w >= 820.0 {
+                    4
+                } else if avail_w >= 540.0 {
+                    3
+                } else {
+                    2
+                };
+                let qa_gap = 8.0;
+                let qa_w = ((avail_w - qa_gap * (qa_cols as f32 - 1.0)) / qa_cols as f32).floor();
+
+                for chunk in quick_places.chunks(qa_cols) {
+                    ui.horizontal_top(|ui| {
+                        for (ci, qp) in chunk.iter().enumerate() {
+                            if ci > 0 {
+                                ui.add_space(qa_gap - 6.0);
+                            }
+                            let lbl = match tr.lang {
+                                Lang::Es => qp.label_es,
+                                Lang::En => qp.label_en,
+                            };
+                            draw_card(ui, qa_w, 9, palette, |ui| {
                                 ui.horizontal(|ui| {
                                     draw_folder_icon(ui, 18.0, palette.folder_amber);
                                     if ui
                                         .add(
                                             egui::Button::new(RichText::new(lbl).strong())
-                                                .frame(false),
+                                                .frame(false)
+                                                .truncate(),
                                         )
                                         .clicked()
                                     {
@@ -829,13 +913,14 @@ impl ExplorerState {
                                     }
                                 });
                             });
-                        let _ = resp;
-                    }
-                });
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
 
-                ui.add_space(14.0);
+                ui.add_space(12.0);
 
-                // Drives Grid — strictly bounded inside `avail_w` so cards NEVER clip!
+                // Section 2: Devices and Drives (Clean Windows 11 Cards with forced TopDown layout!)
                 ui.label(
                     RichText::new(tr.drives_title())
                         .size(15.0)
@@ -844,149 +929,140 @@ impl ExplorerState {
                 );
                 ui.add_space(4.0);
 
-                let avail_w = ui.available_width().max(240.0);
-                let cols = if avail_w >= 860.0 {
-                    3
-                } else if avail_w >= 560.0 {
-                    2
-                } else {
-                    1
-                };
-                let gap = 8.0;
-                let outer_card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-                let inner_card_w = (outer_card_w - 24.0).max(160.0);
+                let drv_cols = if avail_w >= 660.0 { 2 } else { 1 };
+                let drv_gap = 10.0;
+                let drv_w =
+                    ((avail_w - drv_gap * (drv_cols as f32 - 1.0)) / drv_cols as f32).floor();
 
-                for chunk in drives.chunks(cols) {
+                for chunk in drives.chunks(drv_cols) {
                     ui.horizontal_top(|ui| {
                         for (ci, drive) in chunk.iter().enumerate() {
                             if ci > 0 {
-                                ui.add_space(gap - 6.0);
+                                ui.add_space(drv_gap - 6.0);
                             }
-                            egui::Frame::new()
-                                .fill(palette.surface)
-                                .stroke(Stroke::new(1.0, palette.border))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::same(11))
-                                .show(ui, |ui| {
-                                    ui.set_width(inner_card_w);
-                                    ui.set_max_width(inner_card_w);
+                            draw_card(ui, drv_w, 12, palette, |ui| {
+                                let inner_w = ui.available_width();
+                                let accent = if drive.is_cloud_or_virtual {
+                                    palette.success
+                                } else {
+                                    usage_color(drive.used_fraction(), palette)
+                                };
 
-                                    // Line 1: Drive icon + Name + badge
-                                    ui.horizontal(|ui| {
-                                        let accent = if drive.is_cloud_or_virtual {
-                                            palette.success
-                                        } else {
-                                            usage_color(drive.used_fraction(), palette)
-                                        };
-                                        draw_drive_icon(ui, 18.0, palette, accent);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&drive.name)
-                                                    .strong()
-                                                    .color(palette.text),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
+                                // Header row: icon + drive name + badge
+                                ui.horizontal(|ui| {
+                                    draw_drive_icon(ui, 20.0, palette, accent);
+                                    let name_w = (inner_w - 90.0).max(100.0);
+                                    ui.add_sized(
+                                        [name_w, 20.0],
+                                        egui::Label::new(
+                                            RichText::new(&drive.name)
+                                                .size(14.0)
+                                                .strong()
+                                                .color(palette.text),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if drive.is_cloud_or_virtual {
+                                                draw_pill(
+                                                    ui,
+                                                    "CLOUD",
+                                                    palette.accent_soft,
+                                                    palette.accent,
+                                                );
+                                            } else if drive.is_removable {
+                                                draw_pill(
+                                                    ui,
+                                                    "USB",
+                                                    palette.surface_alt,
+                                                    palette.warning,
+                                                );
+                                            } else {
+                                                draw_pill(
+                                                    ui,
+                                                    &drive.fs_type,
+                                                    palette.surface_alt,
+                                                    palette.text_muted,
+                                                );
+                                            }
+                                        },
+                                    );
+                                });
 
-                                    // Line 2: Mount + FS + optional badge
-                                    ui.horizontal(|ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!(
-                                                    "{} | {}",
-                                                    drive.mount_point.display(),
-                                                    drive.fs_type
-                                                ))
-                                                .size(11.0)
-                                                .color(palette.text_muted),
-                                            )
-                                            .truncate(),
-                                        );
-                                        if drive.is_cloud_or_virtual {
-                                            draw_pill(
-                                                ui,
-                                                "CLOUD",
-                                                palette.accent_soft,
-                                                palette.accent,
-                                            );
-                                        } else if drive.is_removable {
-                                            draw_pill(
-                                                ui,
-                                                "USB",
-                                                palette.surface_alt,
-                                                palette.warning,
-                                            );
-                                        }
-                                    });
+                                // Subtitle: mount path
+                                ui.label(
+                                    RichText::new(drive.mount_point.to_string_lossy().as_ref())
+                                        .size(11.5)
+                                        .color(palette.text_muted),
+                                );
 
-                                    ui.add_space(4.0);
+                                ui.add_space(4.0);
 
-                                    // Line 3: Capacity bar fits exact inner_card_w
-                                    if drive.total_bytes > 0 {
-                                        let frac = drive.used_fraction();
-                                        let lbl = format!("{:.0}%", frac * 100.0);
-                                        draw_bar(
-                                            ui,
-                                            frac,
-                                            inner_card_w,
-                                            16.0,
-                                            usage_color(frac, palette),
-                                            palette,
-                                            Some(&lbl),
-                                        );
-                                        ui.add_space(2.0);
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} {} de {}",
-                                                format_bytes(drive.available_bytes),
-                                                match tr.lang {
-                                                    Lang::Es => "disponibles",
-                                                    Lang::En => "free",
-                                                },
-                                                format_bytes(drive.total_bytes)
-                                            ))
-                                            .size(11.5)
-                                            .color(palette.text_muted),
+                                // Capacity bar + usage stats
+                                if drive.total_bytes > 0 {
+                                    let frac = drive.used_fraction();
+                                    let pct_lbl = format!("{:.0}%", frac * 100.0);
+                                    draw_bar(
+                                        ui,
+                                        frac,
+                                        inner_w,
+                                        14.0,
+                                        accent,
+                                        palette,
+                                        Some(&pct_lbl),
+                                    );
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} {} {} {}",
+                                            format_bytes(drive.available_bytes),
+                                            match tr.lang {
+                                                Lang::Es => "disponibles de",
+                                                Lang::En => "free of",
+                                            },
+                                            format_bytes(drive.total_bytes),
+                                            ""
+                                        ))
+                                        .size(12.0)
+                                        .color(palette.text_muted),
+                                    );
+                                }
+
+                                ui.add_space(6.0);
+
+                                // Action buttons cleanly side-by-side (never wrap vertically!)
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui
+                                        .add(solid_button(
+                                            RichText::new(tr.open())
+                                                .strong()
+                                                .color(egui::Color32::WHITE),
+                                            palette.accent,
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.navigate_to(
+                                            ExplorerLocation::Folder(drive.mount_point.clone()),
+                                            true,
                                         );
                                     }
-
-                                    ui.add_space(4.0);
-
-                                    // Line 4: Buttons wrapped safely
-                                    ui.horizontal_wrapped(|ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new(tr.open())
-                                                        .color(egui::Color32::WHITE),
-                                                )
-                                                .fill(palette.accent),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.navigate_to(
-                                                ExplorerLocation::Folder(
-                                                    drive.mount_point.clone(),
-                                                ),
-                                                true,
-                                            );
-                                        }
-                                        if ui.button(tr.calc_sizes()).clicked() {
-                                            cmds.push(AppCommand::OpenExplorerAndAnalyze(
-                                                drive.mount_point.clone(),
-                                            ));
-                                        }
-                                    });
+                                    if ui.add(outline_button(tr.calc_sizes())).clicked() {
+                                        cmds.push(AppCommand::OpenExplorerAndAnalyze(
+                                            drive.mount_point.clone(),
+                                        ));
+                                    }
                                 });
+                            });
                         }
                     });
                     ui.add_space(6.0);
                 }
 
-                ui.add_space(12.0);
+                ui.add_space(10.0);
 
-                // Maintenance & Cleanup Tools (Glary-style quick launchers)
+                // Section 3: Maintenance Tools Cards
                 ui.label(
                     RichText::new(tr.tools_title())
                         .size(15.0)
@@ -994,31 +1070,71 @@ impl ExplorerState {
                         .color(palette.text),
                 );
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr.tab_cleaner())
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.success),
-                        )
-                        .clicked()
-                    {
-                        cmds.push(AppCommand::SwitchToCleanerAndScan);
-                    }
-                    if ui.button(tr.tab_duplicates()).clicked() {
-                        cmds.push(AppCommand::SwitchToDuplicatesAndScan(
-                            crate::platform::drives::default_home_dir(),
-                        ));
-                    }
-                    if ui.button(tr.tab_empty()).clicked() {
-                        cmds.push(AppCommand::SwitchToEmptyAndScan(
-                            crate::platform::drives::default_home_dir(),
-                        ));
-                    }
-                });
+
+                let tool_cols = if avail_w >= 720.0 { 3 } else { 1 };
+                let tool_w =
+                    ((avail_w - drv_gap * (tool_cols as f32 - 1.0)) / tool_cols as f32).floor();
+                let tools: [(&str, &str, egui::Color32, u8); 3] = [
+                    (
+                        tr.tab_cleaner(),
+                        match tr.lang {
+                            Lang::Es => "Temporales, cachés y logs seguros",
+                            Lang::En => "Temp files, caches and safe logs",
+                        },
+                        palette.success,
+                        0,
+                    ),
+                    (
+                        tr.tab_duplicates(),
+                        match tr.lang {
+                            Lang::Es => "Encuentra copias idénticas con BLAKE3",
+                            Lang::En => "Find identical copies via BLAKE3",
+                        },
+                        palette.accent,
+                        1,
+                    ),
+                    (
+                        tr.tab_empty(),
+                        match tr.lang {
+                            Lang::Es => "Limpia directorios vacíos rápidamente",
+                            Lang::En => "Clean up empty directories fast",
+                        },
+                        palette.warning,
+                        2,
+                    ),
+                ];
+
+                for chunk in tools.chunks(tool_cols) {
+                    ui.horizontal_top(|ui| {
+                        for (ci, &(title, desc, col, kind)) in chunk.iter().enumerate() {
+                            if ci > 0 {
+                                ui.add_space(drv_gap - 6.0);
+                            }
+                            draw_card(ui, tool_w, 11, palette, |ui| {
+                                ui.label(RichText::new(title).size(13.5).strong().color(col));
+                                ui.label(RichText::new(desc).size(11.5).color(palette.text_muted));
+                                ui.add_space(4.0);
+                                if ui
+                                    .add(solid_button(
+                                        RichText::new(tr.scan())
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                        col,
+                                    ))
+                                    .clicked()
+                                {
+                                    let home = crate::platform::drives::default_home_dir();
+                                    match kind {
+                                        0 => cmds.push(AppCommand::SwitchToCleanerAndScan),
+                                        1 => cmds.push(AppCommand::SwitchToDuplicatesAndScan(home)),
+                                        _ => cmds.push(AppCommand::SwitchToEmptyAndScan(home)),
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
             });
     }
 
@@ -1080,7 +1196,6 @@ impl ExplorerState {
             .collect();
 
         rows.sort_by(|a, b| {
-            // Keep folders grouped above files when sorting by Name (classic Windows Explorer)
             if self.sort_col == SortCol::Name && a.is_dir != b.is_dir {
                 return b.is_dir.cmp(&a.is_dir);
             }
@@ -1095,17 +1210,13 @@ impl ExplorerState {
             if self.sort_desc { ord.reverse() } else { ord }
         });
 
-        let parent_total = rows
-            .iter()
-            .filter_map(|r| r.size)
-            .sum::<u64>()
-            .max(1);
+        let parent_total = rows.iter().filter_map(|r| r.size).sum::<u64>().max(1);
 
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::same(6))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(8))
             .show(ui, |ui| {
                 let avail = ui.available_width().max(240.0);
                 let show_type = avail >= 760.0;
@@ -1119,12 +1230,11 @@ impl ExplorerState {
                 };
                 let type_w = if show_type { 130.0 } else { 0.0 };
                 let date_w = if show_date { 120.0 } else { 0.0 };
-                let fixed_left = 54.0; // checkbox + icon + spacings
-                let name_w = (avail - fixed_left - size_w - type_w - date_w - 24.0).max(100.0);
+                let fixed_left = 54.0;
+                let name_w = (avail - fixed_left - size_w - type_w - date_w - 28.0).max(100.0);
 
-                // Table Header
-                let all_selected = !rows.is_empty()
-                    && rows.iter().all(|r| self.selected_paths.contains(&r.path));
+                let all_selected =
+                    !rows.is_empty() && rows.iter().all(|r| self.selected_paths.contains(&r.path));
                 let mut select_all_toggle = all_selected;
 
                 ui.horizontal(|ui| {
@@ -1189,11 +1299,12 @@ impl ExplorerState {
                 let mut nav_target: Option<PathBuf> = None;
                 let mut open_file_target: Option<PathBuf> = None;
                 let mut ctx_action: Option<ContextAction> = None;
+                let row_h = if cfg!(target_os = "android") { 32.0 } else { 26.0 };
 
                 egui::ScrollArea::vertical()
                     .id_salt("explorer_details_scroll")
                     .auto_shrink([false, false])
-                    .show_rows(ui, 26.0, rows.len(), |ui, range| {
+                    .show_rows(ui, row_h, rows.len(), |ui, range| {
                         for idx in range {
                             let row = &rows[idx];
                             let is_sel = self.selected_paths.contains(&row.path);
@@ -1233,7 +1344,7 @@ impl ExplorerState {
                                         }
 
                                         let resp = ui.add_sized(
-                                            [name_w, 20.0],
+                                            [name_w, row_h - 6.0],
                                             egui::Button::new(
                                                 RichText::new(&row.name).color(palette.text),
                                             )
@@ -1241,16 +1352,22 @@ impl ExplorerState {
                                             .truncate(),
                                         );
                                         if resp.clicked() {
-                                            let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
-                                            if ctrl {
-                                                if is_sel {
-                                                    self.selected_paths.remove(&row.path);
+                                            if cfg!(target_os = "android") && row.is_dir {
+                                                // On mobile touchscreens, single tap enters folder; use checkbox to select!
+                                                nav_target = Some(row.path.clone());
+                                            } else {
+                                                let ctrl = ui
+                                                    .input(|i| i.modifiers.ctrl || i.modifiers.command);
+                                                if ctrl {
+                                                    if is_sel {
+                                                        self.selected_paths.remove(&row.path);
+                                                    } else {
+                                                        self.selected_paths.insert(row.path.clone());
+                                                    }
                                                 } else {
+                                                    self.selected_paths.clear();
                                                     self.selected_paths.insert(row.path.clone());
                                                 }
-                                            } else {
-                                                self.selected_paths.clear();
-                                                self.selected_paths.insert(row.path.clone());
                                             }
                                         }
                                         if resp.double_clicked() {
@@ -1263,21 +1380,27 @@ impl ExplorerState {
 
                                         resp.context_menu(|ui| {
                                             if ui.button(tr.open()).clicked() {
-                                                ctx_action = Some(ContextAction::Open(row.path.clone()));
+                                                ctx_action =
+                                                    Some(ContextAction::Open(row.path.clone()));
                                                 ui.close();
                                             }
-                                            if ui.button(tr.open_system()).clicked() {
-                                                ctx_action =
-                                                    Some(ContextAction::OpenSystem(row.path.clone()));
+                                            if !cfg!(target_os = "android")
+                                                && ui.button(tr.open_system()).clicked()
+                                            {
+                                                ctx_action = Some(ContextAction::OpenSystem(
+                                                    row.path.clone(),
+                                                ));
                                                 ui.close();
                                             }
                                             ui.separator();
                                             if ui.button(tr.copy()).clicked() {
-                                                ctx_action = Some(ContextAction::Copy(row.path.clone()));
+                                                ctx_action =
+                                                    Some(ContextAction::Copy(row.path.clone()));
                                                 ui.close();
                                             }
                                             if ui.button(tr.cut()).clicked() {
-                                                ctx_action = Some(ContextAction::Cut(row.path.clone()));
+                                                ctx_action =
+                                                    Some(ContextAction::Cut(row.path.clone()));
                                                 ui.close();
                                             }
                                             if ui.button(tr.rename()).clicked() {
@@ -1315,20 +1438,19 @@ impl ExplorerState {
                                             }
                                             ui.separator();
                                             if ui.button(tr.properties()).clicked() {
-                                                ctx_action = Some(ContextAction::Properties(
-                                                    row.clone(),
-                                                ));
+                                                ctx_action =
+                                                    Some(ContextAction::Properties(row.clone()));
                                                 ui.close();
                                             }
                                         });
 
-                                        // Size + optional percentage bar
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(size_w, 20.0),
+                                            egui::vec2(size_w, row_h - 6.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 if let Some(sz) = row.size {
-                                                    if self.scan_result.is_some() && size_w >= 140.0 {
+                                                    if self.scan_result.is_some() && size_w >= 140.0
+                                                    {
                                                         let pct = (sz as f32 / parent_total as f32)
                                                             .clamp(0.0, 1.0);
                                                         let txt = format!(
@@ -1376,7 +1498,7 @@ impl ExplorerState {
                                                 tr.category_name(row.category)
                                             };
                                             ui.add_sized(
-                                                [type_w, 20.0],
+                                                [type_w, row_h - 6.0],
                                                 egui::Label::new(
                                                     RichText::new(type_txt)
                                                         .size(11.5)
@@ -1388,7 +1510,7 @@ impl ExplorerState {
 
                                         if show_date {
                                             ui.add_sized(
-                                                [date_w, 20.0],
+                                                [date_w, row_h - 6.0],
                                                 egui::Label::new(
                                                     RichText::new(format_unix_date(
                                                         row.modified_unix,
@@ -1498,13 +1620,13 @@ impl ExplorerState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::same(6))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(8))
             .show(ui, |ui| {
                 let avail = ui.available_width().max(240.0);
                 let show_cat = avail >= 600.0;
                 let cat_w = if show_cat { 130.0 } else { 0.0 };
-                let path_w = (avail - 26.0 - 85.0 - cat_w - 20.0).max(100.0);
+                let path_w = (avail - 26.0 - 85.0 - cat_w - 24.0).max(100.0);
 
                 egui::ScrollArea::vertical()
                     .id_salt("explorer_largest_scroll")
@@ -1565,7 +1687,9 @@ impl ExplorerState {
                                             self.selected_paths.insert(f.path.clone());
                                         }
                                         resp.context_menu(|ui| {
-                                            if ui.button(tr.open_system()).clicked() {
+                                            if !cfg!(target_os = "android")
+                                                && ui.button(tr.open_system()).clicked()
+                                            {
                                                 let _ = actions::open_location(&f.path);
                                                 ui.close();
                                             }
@@ -1604,63 +1728,69 @@ impl ExplorerState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
+            .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
-                let bar_w = ui.available_width().max(180.0);
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::hover());
-                let painter = ui.painter();
-                painter.rect_filled(rect, CornerRadius::same(4), palette.surface_alt);
-                let mut cur_x = rect.left();
-                for (cat, sz, _) in &rows {
-                    let w = (*sz as f32 / total as f32) * rect.width();
-                    if w >= 1.5 {
-                        let seg = egui::Rect::from_min_size(
-                            egui::pos2(cur_x, rect.top()),
-                            egui::vec2(w, rect.height()),
-                        );
-                        painter.rect_filled(seg, CornerRadius::ZERO, cat.color());
-                        cur_x += w;
+                ui.vertical(|ui| {
+                    let bar_w = ui.available_width().max(180.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, CornerRadius::same(4), palette.surface_alt);
+                    let mut cur_x = rect.left();
+                    for (cat, sz, _) in &rows {
+                        let w = (*sz as f32 / total as f32) * rect.width();
+                        if w >= 1.5 {
+                            let seg = egui::Rect::from_min_size(
+                                egui::pos2(cur_x, rect.top()),
+                                egui::vec2(w, rect.height()),
+                            );
+                            painter.rect_filled(seg, CornerRadius::ZERO, cat.color());
+                            cur_x += w;
+                        }
                     }
-                }
-                painter.rect_stroke(
-                    rect,
-                    CornerRadius::same(4),
-                    Stroke::new(1.0, palette.border),
-                    egui::StrokeKind::Inside,
-                );
+                    painter.rect_stroke(
+                        rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, palette.border),
+                        egui::StrokeKind::Inside,
+                    );
 
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let avail = ui.available_width().max(220.0);
-                    for (cat, sz, count) in rows {
-                        let pct = sz as f32 / total as f32;
-                        ui.horizontal_wrapped(|ui| {
-                            let (dot, _) =
-                                ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                            ui.painter()
-                                .rect_filled(dot, CornerRadius::same(3), cat.color());
-                            ui.add_sized(
-                                [165.0, 20.0],
-                                egui::Label::new(RichText::new(tr.category_name(cat)).strong())
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let avail = ui.available_width().max(220.0);
+                        for (cat, sz, count) in rows {
+                            let pct = sz as f32 / total as f32;
+                            ui.horizontal_wrapped(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(
+                                    egui::vec2(12.0, 12.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter()
+                                    .rect_filled(dot, CornerRadius::same(3), cat.color());
+                                ui.add_sized(
+                                    [160.0, 20.0],
+                                    egui::Label::new(
+                                        RichText::new(tr.category_name(cat)).strong(),
+                                    )
                                     .truncate(),
-                            );
-                            ui.add_sized(
-                                [85.0, 20.0],
-                                egui::Label::new(RichText::new(format_bytes(sz)).strong()),
-                            );
-                            let bw = (avail - 350.0).clamp(80.0, 260.0);
-                            let lbl = format!("{:.1}%", pct * 100.0);
-                            draw_bar(ui, pct, bw, 16.0, cat.color(), palette, Some(&lbl));
-                            ui.label(
-                                RichText::new(format!("{} files", format_count(count)))
-                                    .size(11.5)
-                                    .color(palette.text_muted),
-                            );
-                        });
-                        ui.add_space(4.0);
-                    }
+                                );
+                                ui.add_sized(
+                                    [85.0, 20.0],
+                                    egui::Label::new(RichText::new(format_bytes(sz)).strong()),
+                                );
+                                let bw = (avail - 360.0).clamp(80.0, 260.0);
+                                let lbl = format!("{:.1}%", pct * 100.0);
+                                draw_bar(ui, pct, bw, 16.0, cat.color(), palette, Some(&lbl));
+                                ui.label(
+                                    RichText::new(format!("{} files", format_count(count)))
+                                        .size(11.5)
+                                        .color(palette.text_muted),
+                                );
+                            });
+                            ui.add_space(4.0);
+                        }
+                    });
                 });
             });
     }
@@ -1672,7 +1802,6 @@ impl ExplorerState {
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
     ) {
-        // New Folder Dialog
         if self.new_folder_open {
             let mut close = false;
             let mut create = false;
@@ -1692,16 +1821,14 @@ impl ExplorerState {
                     }
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr.cancel()).clicked() {
+                        if ui.add(outline_button(tr.cancel())).clicked() {
                             close = true;
                         }
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.confirm()).color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.accent),
-                            )
+                            .add(solid_button(
+                                RichText::new(tr.confirm()).color(egui::Color32::WHITE),
+                                palette.accent,
+                            ))
                             .clicked()
                         {
                             create = true;
@@ -1725,7 +1852,6 @@ impl ExplorerState {
             }
         }
 
-        // Rename Dialog
         if let Some(target) = self.rename_target.clone() {
             let mut close = false;
             let mut apply = false;
@@ -1745,16 +1871,14 @@ impl ExplorerState {
                     }
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr.cancel()).clicked() {
+                        if ui.add(outline_button(tr.cancel())).clicked() {
                             close = true;
                         }
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.confirm()).color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.accent),
-                            )
+                            .add(solid_button(
+                                RichText::new(tr.confirm()).color(egui::Color32::WHITE),
+                                palette.accent,
+                            ))
                             .clicked()
                         {
                             apply = true;
@@ -1778,7 +1902,6 @@ impl ExplorerState {
             }
         }
 
-        // Properties Dialog
         if let Some(info) = self.properties_info.clone() {
             let mut close = false;
             egui::Window::new(tr.properties())
@@ -1813,7 +1936,7 @@ impl ExplorerState {
                         if info.readonly { "Sí" } else { "No" }
                     ));
                     ui.add_space(8.0);
-                    if ui.button(tr.close()).clicked() {
+                    if ui.add(outline_button(tr.close())).clicked() {
                         close = true;
                     }
                 });
@@ -1822,7 +1945,6 @@ impl ExplorerState {
             }
         }
 
-        // Error Dialog
         if let Some(err) = self.error_dialog.clone() {
             let mut close = false;
             egui::Window::new("Error")
@@ -1833,7 +1955,7 @@ impl ExplorerState {
                     ui.set_max_width(400.0);
                     ui.label(RichText::new(err).color(palette.danger));
                     ui.add_space(8.0);
-                    if ui.button(tr.close()).clicked() {
+                    if ui.add(outline_button(tr.close())).clicked() {
                         close = true;
                     }
                 });

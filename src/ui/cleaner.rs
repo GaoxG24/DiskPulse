@@ -255,28 +255,32 @@ impl CleanerState {
         } else {
             let total_h = ui.available_height().max(260.0);
             let left_w = (avail_w * 0.34).clamp(240.0, 360.0);
-            let right_w = (avail_w - left_w - 36.0).max(240.0);
+            let right_w = (avail_w - left_w - 38.0).max(240.0);
             ui.horizontal_top(|ui| {
                 egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
-                        ui.set_width(left_w);
-                        ui.set_height(total_h);
-                        self.show_categories_pane(ui, tr, palette);
+                        ui.vertical(|ui| {
+                            ui.set_width(left_w);
+                            ui.set_height(total_h);
+                            self.show_categories_pane(ui, tr, palette);
+                        });
                     });
 
                 egui::Frame::new()
                     .fill(palette.surface)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
-                        ui.set_width(right_w);
-                        ui.set_height(total_h);
-                        self.show_items_pane(ui, tr, palette, cmds);
+                        ui.vertical(|ui| {
+                            ui.set_width(right_w);
+                            ui.set_height(total_h);
+                            self.show_items_pane(ui, tr, palette, cmds);
+                        });
                     });
             });
         }
@@ -296,7 +300,7 @@ impl CleanerState {
             .id_salt("cleaner_cats_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let card_w = (ui.available_width() - 16.0).max(160.0);
+                let card_w = (ui.available_width() - 18.0).max(160.0);
                 for (idx, cat) in res.categories.iter_mut().enumerate() {
                     let is_active = self.active_category == idx;
                     let bg = if is_active {
@@ -317,52 +321,56 @@ impl CleanerState {
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {
-                            ui.set_width(card_w);
-                            ui.horizontal(|ui| {
-                                if ui.checkbox(&mut cat.checked, "").changed() {
-                                    for item in &mut cat.items {
-                                        item.selected = cat.checked;
+                            ui.vertical(|ui| {
+                                ui.set_width(card_w);
+                                ui.horizontal(|ui| {
+                                    if ui.checkbox(&mut cat.checked, "").changed() {
+                                        for item in &mut cat.items {
+                                            item.selected = cat.checked;
+                                        }
+                                        self.active_category = idx;
                                     }
-                                    self.active_category = idx;
-                                }
-                                let title = match tr.lang {
-                                    Lang::Es => cat.title_es,
-                                    Lang::En => cat.title_en,
+                                    let title = match tr.lang {
+                                        Lang::Es => cat.title_es,
+                                        Lang::En => cat.title_en,
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new(title).strong())
+                                                .frame(false)
+                                                .truncate(),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.active_category = idx;
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    let (badge_txt, badge_fg) = match cat.safety {
+                                        SafetyLevel::Safe => (tr.safety_safe(), palette.success),
+                                        SafetyLevel::Recache => {
+                                            (tr.safety_recache(), palette.warning)
+                                        }
+                                        SafetyLevel::Review => (tr.safety_review(), palette.danger),
+                                    };
+                                    draw_pill(ui, badge_txt, palette.surface, badge_fg);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ({} items)",
+                                            format_bytes(cat.total_size),
+                                            cat.items.len()
+                                        ))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(palette.text),
+                                    );
+                                });
+                                let desc = match tr.lang {
+                                    Lang::Es => cat.desc_es,
+                                    Lang::En => cat.desc_en,
                                 };
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new(title).strong())
-                                            .frame(false)
-                                            .truncate(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.active_category = idx;
-                                }
+                                ui.label(RichText::new(desc).size(11.0).color(palette.text_muted));
                             });
-                            ui.horizontal_wrapped(|ui| {
-                                let (badge_txt, badge_fg) = match cat.safety {
-                                    SafetyLevel::Safe => (tr.safety_safe(), palette.success),
-                                    SafetyLevel::Recache => (tr.safety_recache(), palette.warning),
-                                    SafetyLevel::Review => (tr.safety_review(), palette.danger),
-                                };
-                                draw_pill(ui, badge_txt, palette.surface, badge_fg);
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{} ({} items)",
-                                        format_bytes(cat.total_size),
-                                        cat.items.len()
-                                    ))
-                                    .size(12.0)
-                                    .strong()
-                                    .color(palette.text),
-                                );
-                            });
-                            let desc = match tr.lang {
-                                Lang::Es => cat.desc_es,
-                                Lang::En => cat.desc_en,
-                            };
-                            ui.label(RichText::new(desc).size(11.0).color(palette.text_muted));
                         });
                     ui.add_space(4.0);
                 }

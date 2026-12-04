@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use egui::{CornerRadius, Margin, RichText, Stroke};
+use egui::{Margin, RichText, Stroke};
 
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
@@ -10,7 +10,8 @@ use crate::platform::drives::{
     DriveInfo, QuickPlace, default_home_dir, list_drives, list_quick_places,
 };
 use crate::theme::{
-    Palette, ThemeMode, draw_bar, draw_drive_icon, draw_folder_icon, usage_color,
+    Palette, ThemeMode, draw_bar, draw_drive_icon, draw_folder_icon, outline_button, solid_button,
+    usage_color,
 };
 use crate::ui::AppCommand;
 use crate::ui::cleaner::CleanerState;
@@ -66,6 +67,7 @@ pub struct DiskPulseApp {
     last_ram_check: Instant,
     pending_delete: Option<PendingDelete>,
     trash_fallback: Option<TrashFallbackDialog>,
+    delete_error_dialog: Option<String>,
     deleting: bool,
     delete_rx: Option<Receiver<DeleteDone>>,
     theme_applied: bool,
@@ -96,6 +98,7 @@ impl DiskPulseApp {
             last_ram_check: Instant::now(),
             pending_delete: None,
             trash_fallback: None,
+            delete_error_dialog: None,
             deleting: false,
             delete_rx: None,
             theme_applied: false,
@@ -412,21 +415,54 @@ impl eframe::App for DiskPulseApp {
             }
 
             if !done.failed_paths.is_empty() {
-                let err_txt = done
+                let raw_err = done
                     .last_error
                     .unwrap_or_else(|| "Error desconocido".to_string());
+                let is_perm_denied = raw_err.contains("Permission denied")
+                    || raw_err.contains("os error 13")
+                    || raw_err.contains("EACCES")
+                    || raw_err.contains("Acceso denegado");
+                let err_txt = if cfg!(target_os = "android") && is_perm_denied {
+                    match self.lang {
+                        Lang::Es => format!(
+                            "{raw_err}\n\nEn Android 11+ debes activar \"Acceso a todos los archivos\" para DiskPulse en:\nAjustes -> Aplicaciones -> Acceso especial -> Acceso a todos los archivos -> DiskPulse.\n\nNota: Las carpetas protegidas Android/data y Android/obb están restringidas por Android y no deben modificarse."
+                        ),
+                        Lang::En => format!(
+                            "{raw_err}\n\nOn Android 11+, enable \"All files access\" for DiskPulse in:\nSettings -> Apps -> Special app access -> All files access -> DiskPulse.\n\nNote: Protected system folders Android/data and Android/obb are restricted by Android and should not be modified."
+                        ),
+                    }
+                } else {
+                    raw_err.clone()
+                };
                 if done.was_to_trash {
                     self.trash_fallback = Some(TrashFallbackDialog {
                         paths: done.failed_paths,
                         error_msg: err_txt.clone(),
                     });
                 } else {
-                    self.explorer.error_dialog = Some(format!(
-                        "No se pudieron eliminar {} elemento(s): {err_txt}",
-                        done.failed_paths.len()
-                    ));
+                    self.delete_error_dialog = Some(match self.lang {
+                        Lang::Es => format!(
+                            "No se pudieron eliminar {} elemento(s):\n\n{err_txt}",
+                            done.failed_paths.len()
+                        ),
+                        Lang::En => format!(
+                            "Could not delete {} item(s):\n\n{err_txt}",
+                            done.failed_paths.len()
+                        ),
+                    });
                 }
-                self.status_msg = format!("Error al eliminar: {err_txt}");
+                self.status_msg = if cfg!(target_os = "android") && is_perm_denied {
+                    match self.lang {
+                        Lang::Es => {
+                            "Sin permiso: activa 'Acceso a todos los archivos' en Ajustes".to_string()
+                        }
+                        Lang::En => {
+                            "Permission denied: enable 'All files access' in Settings".to_string()
+                        }
+                    }
+                } else {
+                    format!("Error al eliminar: {raw_err}")
+                };
             } else {
                 self.status_msg = format!(
                     "Eliminados {} elemento(s) ({})",
@@ -481,83 +517,97 @@ impl eframe::App for DiskPulseApp {
                 egui::Frame::new()
                     .fill(palette.header_bg)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .inner_margin(Margin::symmetric(10, 6)),
+                    .inner_margin(Margin::symmetric(10, 7)),
             )
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if narrow_window && ui.button("Panel").clicked() {
-                        self.show_sidebar_mobile = !self.show_sidebar_mobile;
-                    }
+                let theme_lbl = match (self.theme_mode, self.lang) {
+                    (ThemeMode::Dark, Lang::Es) => "Claro",
+                    (ThemeMode::Dark, Lang::En) => "Light",
+                    (ThemeMode::Light, Lang::Es) => "Oscuro",
+                    (ThemeMode::Light, Lang::En) => "Dark",
+                };
 
-                    draw_drive_icon(ui, 18.0, palette, palette.accent);
-                    ui.label(
-                        RichText::new("DiskPulse")
-                            .size(16.0)
-                            .strong()
-                            .color(palette.text),
-                    );
-
-                    ui.separator();
-
-                    let mut tab_btn = |tab: ActiveTab, label: &str| {
-                        let active = self.active_tab == tab;
-                        let btn = egui::Button::new(
+                let mut render_tab_btn = |ui: &mut egui::Ui, tab: ActiveTab, label: &str| {
+                    let active = self.active_tab == tab;
+                    let btn = if active {
+                        solid_button(
                             RichText::new(label)
                                 .size(13.0)
                                 .strong()
-                                .color(if active {
-                                    egui::Color32::WHITE
-                                } else {
-                                    palette.text
-                                }),
+                                .color(egui::Color32::WHITE),
+                            palette.accent,
                         )
-                        .fill(if active {
-                            palette.accent
-                        } else {
-                            palette.surface_alt
-                        })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if active {
-                                palette.accent
-                            } else {
-                                palette.border
-                            },
-                        ))
-                        .corner_radius(CornerRadius::same(5));
-                        if ui.add(btn).clicked() {
-                            self.active_tab = tab;
-                        }
+                    } else {
+                        outline_button(RichText::new(label).size(13.0).color(palette.text))
                     };
-
-                    tab_btn(ActiveTab::Explorer, tr.tab_explorer());
-                    tab_btn(ActiveTab::Cleaner, tr.tab_cleaner());
-                    tab_btn(ActiveTab::Duplicates, tr.tab_duplicates());
-                    tab_btn(ActiveTab::EmptyFolders, tr.tab_empty());
-
-                    ui.separator();
-
-                    if ui.button(self.lang.label()).clicked() {
-                        self.lang = self.lang.toggle();
+                    if ui.add(btn).clicked() {
+                        self.active_tab = tab;
                     }
-                    let theme_lbl = match (self.theme_mode, self.lang) {
-                        (ThemeMode::Dark, Lang::Es) => "Claro",
-                        (ThemeMode::Dark, Lang::En) => "Light",
-                        (ThemeMode::Light, Lang::Es) => "Oscuro",
-                        (ThemeMode::Light, Lang::En) => "Dark",
-                    };
-                    if ui.button(theme_lbl).clicked() {
-                        self.theme_mode = self.theme_mode.toggle();
-                        Palette::from_mode(self.theme_mode).apply(ui.ctx(), self.theme_mode);
-                    }
-                    if ui.button(tr.refresh()).clicked() {
-                        self.drives = list_drives();
-                        self.explorer.reload_entries();
-                    }
-                });
+                };
+
+                if narrow_window {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            if ui.add(outline_button("Panel")).clicked() {
+                                self.show_sidebar_mobile = !self.show_sidebar_mobile;
+                            }
+                            draw_drive_icon(ui, 18.0, palette, palette.accent);
+                            ui.label(
+                                RichText::new("DiskPulse")
+                                    .size(16.0)
+                                    .strong()
+                                    .color(palette.text),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(outline_button(theme_lbl)).clicked() {
+                                    self.theme_mode = self.theme_mode.toggle();
+                                    Palette::from_mode(self.theme_mode)
+                                        .apply(ui.ctx(), self.theme_mode);
+                                }
+                                if ui.add(outline_button(self.lang.label())).clicked() {
+                                    self.lang = self.lang.toggle();
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            render_tab_btn(ui, ActiveTab::Explorer, tr.tab_explorer());
+                            render_tab_btn(ui, ActiveTab::Cleaner, tr.tab_cleaner());
+                            render_tab_btn(ui, ActiveTab::Duplicates, tr.tab_duplicates());
+                            render_tab_btn(ui, ActiveTab::EmptyFolders, tr.tab_empty());
+                        });
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        draw_drive_icon(ui, 18.0, palette, palette.accent);
+                        ui.label(
+                            RichText::new("DiskPulse")
+                                .size(16.0)
+                                .strong()
+                                .color(palette.text),
+                        );
+
+                        ui.separator();
+
+                        render_tab_btn(ui, ActiveTab::Explorer, tr.tab_explorer());
+                        render_tab_btn(ui, ActiveTab::Cleaner, tr.tab_cleaner());
+                        render_tab_btn(ui, ActiveTab::Duplicates, tr.tab_duplicates());
+                        render_tab_btn(ui, ActiveTab::EmptyFolders, tr.tab_empty());
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(outline_button(self.lang.label())).clicked() {
+                                self.lang = self.lang.toggle();
+                            }
+                            if ui.add(outline_button(theme_lbl)).clicked() {
+                                self.theme_mode = self.theme_mode.toggle();
+                                Palette::from_mode(self.theme_mode).apply(ui.ctx(), self.theme_mode);
+                            }
+                        });
+                    });
+                }
             });
 
-        // Bottom Windows-style Status Bar
+        // Bottom Windows-style Status Bar (bounded message width prevents overlap with RAM)
         egui::Panel::bottom("status_bar")
             .frame(
                 egui::Frame::new()
@@ -566,22 +616,40 @@ impl eframe::App for DiskPulseApp {
                     .inner_margin(Margin::symmetric(10, 4)),
             )
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
+                    let ram_reserve = if self.ram_bytes.is_some() { 155.0 } else { 45.0 };
+                    let msg_w = (ui.available_width() - ram_reserve).max(80.0);
+
                     if self.deleting {
                         ui.spinner();
-                        ui.label(
-                            RichText::new(match self.lang {
-                                Lang::Es => "Eliminando elementos...",
-                                Lang::En => "Deleting items...",
-                            })
-                            .color(palette.warning),
+                        ui.add_sized(
+                            [(msg_w - 24.0).max(60.0), 18.0],
+                            egui::Label::new(
+                                RichText::new(match self.lang {
+                                    Lang::Es => "Eliminando elementos...",
+                                    Lang::En => "Deleting items...",
+                                })
+                                .size(11.5)
+                                .color(palette.warning),
+                            )
+                            .truncate(),
                         );
                         ui.ctx().request_repaint();
                     } else {
-                        ui.label(
-                            RichText::new(&self.status_msg)
-                                .size(11.5)
-                                .color(palette.text_muted),
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(msg_w, 18.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&self.status_msg)
+                                            .size(11.5)
+                                            .color(palette.text_muted),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&self.status_msg);
+                            },
                         );
                     }
 
@@ -654,6 +722,7 @@ impl eframe::App for DiskPulseApp {
 
         // Confirmation Dialog for Deletion
         let mut confirm_action: Option<PendingDelete> = None;
+        let modal_w = if narrow_window { 310.0 } else { 420.0 };
         let mut close_dialog = false;
 
         if let Some(pending) = &self.pending_delete {
@@ -662,7 +731,7 @@ impl eframe::App for DiskPulseApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ui.ctx(), |ui| {
-                    ui.set_max_width(400.0);
+                    ui.set_max_width(modal_w);
                     let action_text = if pending.to_trash {
                         match self.lang {
                             Lang::Es => "¿Mover a la papelera?",
@@ -698,22 +767,20 @@ impl eframe::App for DiskPulseApp {
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if ui.button(tr.cancel()).clicked() {
+                        if ui.add(outline_button(tr.cancel())).clicked() {
                             close_dialog = true;
                         }
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.confirm())
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(if pending.to_trash {
+                            .add(solid_button(
+                                RichText::new(tr.confirm())
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                                if pending.to_trash {
                                     palette.warning
                                 } else {
                                     palette.danger
-                                }),
-                            )
+                                },
+                            ))
                             .clicked()
                         {
                             confirm_action = Some(PendingDelete {
@@ -747,7 +814,7 @@ impl eframe::App for DiskPulseApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
-                ui.set_max_width(420.0);
+                ui.set_max_width(modal_w);
                 ui.label(
                     RichText::new(format!(
                         "No se pudo enviar {} elemento(s) a la papelera:\n{}",
@@ -763,18 +830,16 @@ impl eframe::App for DiskPulseApp {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr.cancel()).clicked() {
+                    if ui.add(outline_button(tr.cancel())).clicked() {
                         close_fallback = true;
                     }
                     if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr.delete_perm())
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.danger),
-                        )
+                        .add(solid_button(
+                            RichText::new(tr.delete_perm())
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                            palette.danger,
+                        ))
                         .clicked()
                     {
                         fallback_confirm = Some(fb.paths.clone());
@@ -796,6 +861,35 @@ impl eframe::App for DiskPulseApp {
                     to_trash: false,
                 },
             );
+        }
+
+        // Global Delete Error Dialog (shown across all tabs, e.g., Android All Files Access guidance)
+        let mut close_del_err = false;
+        if let Some(err_msg) = &self.delete_error_dialog {
+            egui::Window::new(match self.lang {
+                Lang::Es => "Error al eliminar",
+                Lang::En => "Delete error",
+            })
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(modal_w);
+                ui.label(RichText::new(err_msg).color(palette.text));
+                ui.add_space(10.0);
+                if ui
+                    .add(solid_button(
+                        RichText::new(tr.close()).strong().color(egui::Color32::WHITE),
+                        palette.accent,
+                    ))
+                    .clicked()
+                {
+                    close_del_err = true;
+                }
+            });
+        }
+        if close_del_err {
+            self.delete_error_dialog = None;
         }
 
         self.handle_commands(ui.ctx(), cmds);

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::utils::system_time_to_unix;
+use crate::utils::{is_protected_dir, system_time_to_unix};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SafetyLevel {
@@ -152,7 +152,9 @@ fn build_rules() -> Vec<CategoryRule> {
     }
     #[cfg(target_os = "android")]
     {
-        temp_roots.push(PathBuf::from("/storage/emulated/0/Download"));
+        temp_roots.push(PathBuf::from("/storage/emulated/0/DCIM/.thumbnails"));
+        temp_roots.push(PathBuf::from("/storage/emulated/0/Pictures/.thumbnails"));
+        temp_roots.push(PathBuf::from("/storage/emulated/0/Movies/.thumbnails"));
     }
 
     // 2. Browser Caches (Cache directories ONLY, never profiles/passwords/history)
@@ -251,6 +253,11 @@ fn build_rules() -> Vec<CategoryRule> {
     #[cfg(target_os = "macos")]
     {
         log_roots.push(home.join("Library/Logs"));
+    }
+    #[cfg(target_os = "android")]
+    {
+        log_roots.push(PathBuf::from("/storage/emulated/0/Download"));
+        log_roots.push(PathBuf::from("/storage/emulated/0/Documents"));
     }
     let _ = (&config_dir, &data_dir);
 
@@ -376,6 +383,9 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                             continue;
                         }
                         let path = entry.path();
+                        if is_protected_dir(&path) {
+                            continue;
+                        }
                         let Ok(meta) = std::fs::symlink_metadata(&path) else {
                             continue;
                         };
@@ -433,6 +443,9 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                             break;
                         }
                         let path = entry.path();
+                        if is_protected_dir(&path) {
+                            continue;
+                        }
                         let Ok(meta) = std::fs::symlink_metadata(&path) else {
                             continue;
                         };
@@ -465,7 +478,17 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                     }
                 }
                 RuleMode::LogAndTempExtensions => {
-                    for entry in jwalk::WalkDir::new(&root).max_depth(4) {
+                    let walker = jwalk::WalkDir::new(&root)
+                        .max_depth(4)
+                        .follow_links(false)
+                        .process_read_dir(|_depth, _path, _state, children| {
+                            children.retain(|res| {
+                                res.as_ref()
+                                    .map(|e| !is_protected_dir(&e.path()))
+                                    .unwrap_or(false)
+                            });
+                        });
+                    for entry in walker {
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
@@ -474,12 +497,18 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                             continue;
                         }
                         let p = e.path();
+                        if is_protected_dir(&p) {
+                            continue;
+                        }
                         let ext = p
                             .extension()
                             .and_then(|s| s.to_str())
                             .map(|s| s.to_ascii_lowercase())
                             .unwrap_or_default();
-                        if !matches!(ext.as_str(), "log" | "tmp" | "temp" | "dmp" | "bak" | "old") {
+                        if !matches!(
+                            ext.as_str(),
+                            "log" | "tmp" | "temp" | "dmp" | "bak" | "old" | "part" | "crdownload"
+                        ) {
                             continue;
                         }
                         if let Ok(meta) = e.metadata() {

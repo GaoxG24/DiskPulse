@@ -8,7 +8,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
 use crate::scanner::empty::{EmptyScanResult, run_empty_scan};
-use crate::theme::Palette;
+use crate::theme::{Palette, outline_button, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_count, format_duration};
 
@@ -100,7 +100,7 @@ impl EmptyFoldersState {
                 ui.horizontal_wrapped(|ui| {
                     let path_w = (ui.available_width() - 280.0).clamp(150.0, 460.0);
                     ui.add(egui::TextEdit::singleline(&mut self.target_path).desired_width(path_w));
-                    if ui.button(tr.browse()).clicked()
+                    if ui.add(outline_button(tr.browse())).clicked()
                         && let Some(folder) = actions::pick_folder()
                     {
                         self.target_path = folder.to_string_lossy().to_string();
@@ -108,14 +108,10 @@ impl EmptyFoldersState {
 
                     if self.scanning {
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.stop())
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.danger),
-                            )
+                            .add(solid_button(
+                                RichText::new(tr.stop()).strong().color(egui::Color32::WHITE),
+                                palette.danger,
+                            ))
                             .clicked()
                         {
                             self.stop_scan();
@@ -131,14 +127,10 @@ impl EmptyFoldersState {
                         );
                         ui.ctx().request_repaint();
                     } else if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr.scan())
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
+                        .add(solid_button(
+                            RichText::new(tr.scan()).strong().color(egui::Color32::WHITE),
+                            palette.accent,
+                        ))
                         .clicked()
                     {
                         self.start_scan(ui.ctx());
@@ -196,12 +188,12 @@ impl EmptyFoldersState {
                         ))
                         .strong(),
                     );
-                    if ui.button(tr.select_all()).clicked() {
+                    if ui.add(outline_button(tr.select_all())).clicked() {
                         for f in &mut res.folders {
                             f.selected = true;
                         }
                     }
-                    if ui.button(tr.select_none()).clicked() {
+                    if ui.add(outline_button(tr.select_none())).clicked() {
                         for f in &mut res.folders {
                             f.selected = false;
                         }
@@ -209,16 +201,16 @@ impl EmptyFoldersState {
                     if ui
                         .add_enabled(
                             sel_count > 0,
-                            egui::Button::new(
+                            solid_button(
                                 RichText::new(format!("{} ({sel_count})", tr.delete_perm()))
                                     .strong()
                                     .color(egui::Color32::WHITE),
-                            )
-                            .fill(if sel_count > 0 {
-                                palette.danger
-                            } else {
-                                palette.surface_alt
-                            }),
+                                if sel_count > 0 {
+                                    palette.danger
+                                } else {
+                                    palette.surface_alt
+                                },
+                            ),
                         )
                         .clicked()
                     {

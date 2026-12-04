@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use crate::utils::{is_virtual_system_dir, system_time_to_unix};
+use crate::utils::{is_protected_dir, system_time_to_unix};
 
 #[derive(Debug, Clone)]
 pub struct DuplicateFile {
@@ -122,7 +122,7 @@ pub fn run_duplicate_scan(
             children.retain(|res| match res {
                 Ok(entry) => {
                     let p = entry.path();
-                    if is_virtual_system_dir(&p) {
+                    if is_protected_dir(&p) {
                         return false;
                     }
                     if stay_on_fs

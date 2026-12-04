@@ -1,4 +1,4 @@
-use egui::{Color32, CornerRadius, Margin, Pos2, Rect, Stroke, Vec2, Visuals};
+use egui::{Color32, CornerRadius, Margin, Pos2, Rect, Stroke, TextWrapMode, Vec2, Visuals};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -38,30 +38,30 @@ impl Palette {
     pub fn from_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Dark => Self {
-                bg: Color32::from_rgb(25, 25, 28),
-                surface: Color32::from_rgb(32, 33, 37),
-                surface_alt: Color32::from_rgb(40, 42, 47),
-                header_bg: Color32::from_rgb(28, 29, 33),
-                border: Color32::from_rgb(58, 61, 69),
-                text: Color32::from_rgb(241, 243, 246),
-                text_muted: Color32::from_rgb(160, 166, 178),
+                bg: Color32::from_rgb(24, 25, 29),
+                surface: Color32::from_rgb(33, 35, 41),
+                surface_alt: Color32::from_rgb(42, 45, 53),
+                header_bg: Color32::from_rgb(28, 30, 35),
+                border: Color32::from_rgb(60, 64, 74),
+                text: Color32::from_rgb(243, 245, 248),
+                text_muted: Color32::from_rgb(162, 169, 182),
                 accent: Color32::from_rgb(0, 120, 212),
-                accent_soft: Color32::from_rgba_premultiplied(0, 120, 212, 42),
+                accent_soft: Color32::from_rgba_premultiplied(0, 120, 212, 44),
                 folder_amber: Color32::from_rgb(245, 189, 66),
                 success: Color32::from_rgb(16, 185, 129),
                 warning: Color32::from_rgb(245, 158, 11),
                 danger: Color32::from_rgb(220, 53, 69),
-                row_hover: Color32::from_rgb(48, 52, 60),
-                row_selected: Color32::from_rgb(24, 68, 108),
+                row_hover: Color32::from_rgb(50, 55, 65),
+                row_selected: Color32::from_rgb(24, 70, 112),
             },
             ThemeMode::Light => Self {
-                bg: Color32::from_rgb(243, 243, 243),
+                bg: Color32::from_rgb(242, 244, 248),
                 surface: Color32::from_rgb(255, 255, 255),
-                surface_alt: Color32::from_rgb(248, 249, 251),
-                header_bg: Color32::from_rgb(249, 249, 250),
-                border: Color32::from_rgb(212, 216, 222),
-                text: Color32::from_rgb(24, 26, 31),
-                text_muted: Color32::from_rgb(96, 103, 115),
+                surface_alt: Color32::from_rgb(246, 248, 251),
+                header_bg: Color32::from_rgb(250, 251, 253),
+                border: Color32::from_rgb(210, 215, 224),
+                text: Color32::from_rgb(22, 25, 31),
+                text_muted: Color32::from_rgb(96, 104, 118),
                 accent: Color32::from_rgb(0, 103, 192),
                 accent_soft: Color32::from_rgba_premultiplied(0, 103, 192, 30),
                 folder_amber: Color32::from_rgb(232, 168, 36),
@@ -97,10 +97,56 @@ impl Palette {
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.global_style()).clone();
-        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        style.spacing.button_padding = egui::vec2(9.0, 4.5);
+        if cfg!(target_os = "android") {
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 8.0);
+        } else {
+            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+            style.spacing.button_padding = egui::vec2(11.0, 5.5);
+        }
         ctx.set_global_style(style);
     }
+}
+
+/// Renders a card whose inner layout is ALWAYS forced vertical (`TopDown`), preventing
+/// inherited `LeftToRight` wrapping bugs when placed inside `horizontal_top`.
+pub fn draw_card(
+    ui: &mut egui::Ui,
+    outer_width: f32,
+    padding: i8,
+    palette: Palette,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let inner_w = (outer_width - (padding as f32) * 2.0 - 2.0).max(120.0);
+    egui::Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(padding))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                add_contents(ui);
+            });
+        });
+}
+
+/// Clean button helper that never wraps its label vertically letter-by-letter.
+pub fn solid_button<'a>(
+    label: impl Into<egui::WidgetText>,
+    fill: Color32,
+) -> egui::Button<'a> {
+    egui::Button::new(label)
+        .fill(fill)
+        .corner_radius(CornerRadius::same(5))
+        .wrap_mode(TextWrapMode::Extend)
+}
+
+pub fn outline_button<'a>(label: impl Into<egui::WidgetText>) -> egui::Button<'a> {
+    egui::Button::new(label)
+        .corner_radius(CornerRadius::same(5))
+        .wrap_mode(TextWrapMode::Extend)
 }
 
 /// Draws a Windows-style capacity or usage progress bar.
@@ -117,7 +163,7 @@ pub fn draw_bar(
     let w = width.max(24.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, height), egui::Sense::hover());
     let painter = ui.painter();
-    let radius = CornerRadius::same(3);
+    let radius = CornerRadius::same(4);
     painter.rect_filled(rect, radius, palette.surface_alt);
     painter.rect_stroke(
         rect,
@@ -127,7 +173,7 @@ pub fn draw_bar(
     );
 
     if f > 0.0 {
-        let fill_w = (rect.width() * f).max(if f > 0.002 { 3.0 } else { 0.0 });
+        let fill_w = (rect.width() * f).max(if f > 0.002 { 4.0 } else { 0.0 });
         let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
         painter.rect_filled(fill_rect, radius, fill_color);
     }
@@ -154,7 +200,7 @@ pub fn draw_pill(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
         });
 }
 
-/// Returns a semantic color based on disk fullness ratio (Windows blue / amber / red).
+/// Returns a semantic color based on disk fullness ratio.
 pub fn usage_color(fraction: f32, palette: Palette) -> Color32 {
     if fraction >= 0.88 {
         palette.danger
@@ -165,7 +211,7 @@ pub fn usage_color(fraction: f32, palette: Palette) -> Color32 {
     }
 }
 
-/// Vector folder icon drawn cleanly via Painter (zero missing Unicode glyphs).
+/// Vector folder icon drawn cleanly via Painter.
 pub fn draw_folder_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     let p = ui.painter();

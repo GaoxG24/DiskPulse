@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::utils::is_virtual_system_dir;
+use crate::utils::is_protected_dir;
 
 #[derive(Debug, Clone)]
 pub struct EmptyFolderItem {
@@ -27,7 +27,7 @@ fn scan_empty_rec(
     scanned_dirs: &AtomicU64,
     out: &mut Vec<EmptyFolderItem>,
 ) -> bool {
-    if cancel.load(Ordering::Relaxed) || is_virtual_system_dir(dir) {
+    if cancel.load(Ordering::Relaxed) {
         return false;
     }
     scanned_dirs.fetch_add(1, Ordering::Relaxed);
@@ -49,12 +49,11 @@ fn scan_empty_rec(
             has_non_empty_child = true;
             continue;
         }
-        // Protect VCS / system metadata folders even if hidden scanning is enabled
-        if matches!(name_str.as_ref(), ".git" | ".svn" | ".hg" | "node_modules") {
+        let p = entry.path();
+        if is_protected_dir(&p) {
             has_non_empty_child = true;
             continue;
         }
-        let p = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&p) else {
             has_non_empty_child = true;
             continue;

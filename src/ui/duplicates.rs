@@ -8,7 +8,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
 use crate::scanner::duplicates::{DuplicateProgress, DuplicateScanResult, run_duplicate_scan};
-use crate::theme::{Palette, draw_pill};
+use crate::theme::{Palette, draw_pill, outline_button, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
 
@@ -172,7 +172,7 @@ impl DuplicatesState {
                 ui.horizontal_wrapped(|ui| {
                     let path_w = (ui.available_width() - 320.0).clamp(150.0, 420.0);
                     ui.add(egui::TextEdit::singleline(&mut self.target_path).desired_width(path_w));
-                    if ui.button(tr.browse()).clicked()
+                    if ui.add(outline_button(tr.browse())).clicked()
                         && let Some(folder) = actions::pick_folder()
                     {
                         self.target_path = folder.to_string_lossy().to_string();
@@ -193,27 +193,19 @@ impl DuplicatesState {
 
                     if self.scanning {
                         if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(tr.stop())
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(palette.danger),
-                            )
+                            .add(solid_button(
+                                RichText::new(tr.stop()).strong().color(egui::Color32::WHITE),
+                                palette.danger,
+                            ))
                             .clicked()
                         {
                             self.stop_scan();
                         }
                     } else if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(tr.scan())
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(palette.accent),
-                        )
+                        .add(solid_button(
+                            RichText::new(tr.scan()).strong().color(egui::Color32::WHITE),
+                            palette.accent,
+                        ))
                         .clicked()
                     {
                         self.start_scan(ui.ctx());
@@ -311,24 +303,24 @@ impl DuplicatesState {
                     );
                     ui.separator();
                     if ui
-                        .button(match tr.lang {
+                        .add(outline_button(match tr.lang {
                             Lang::Es => "Conservar más antiguo",
                             Lang::En => "Keep oldest",
-                        })
+                        }))
                         .clicked()
                     {
                         smart_action = Some(false);
                     }
                     if ui
-                        .button(match tr.lang {
+                        .add(outline_button(match tr.lang {
                             Lang::Es => "Conservar más reciente",
                             Lang::En => "Keep newest",
-                        })
+                        }))
                         .clicked()
                     {
                         smart_action = Some(true);
                     }
-                    if ui.button(tr.select_none()).clicked() {
+                    if ui.add(outline_button(tr.select_none())).clicked() {
                         deselect_all = true;
                     }
 
@@ -348,7 +340,7 @@ impl DuplicatesState {
                         && ui
                             .add_enabled(
                                 sel_count > 0,
-                                egui::Button::new(
+                                solid_button(
                                     RichText::new(format!(
                                         "{} ({}, {})",
                                         tr.move_to_trash(),
@@ -357,12 +349,12 @@ impl DuplicatesState {
                                     ))
                                     .strong()
                                     .color(egui::Color32::WHITE),
-                                )
-                                .fill(if sel_count > 0 {
-                                    palette.warning
-                                } else {
-                                    palette.surface_alt
-                                }),
+                                    if sel_count > 0 {
+                                        palette.warning
+                                    } else {
+                                        palette.surface_alt
+                                    },
+                                ),
                             )
                             .clicked()
                     {
@@ -377,7 +369,7 @@ impl DuplicatesState {
                     if ui
                         .add_enabled(
                             sel_count > 0,
-                            egui::Button::new(
+                            solid_button(
                                 RichText::new(format!(
                                     "{} ({}, {})",
                                     tr.delete_perm(),
@@ -386,12 +378,12 @@ impl DuplicatesState {
                                 ))
                                 .strong()
                                 .color(egui::Color32::WHITE),
-                            )
-                            .fill(if sel_count > 0 {
-                                palette.danger
-                            } else {
-                                palette.surface_alt
-                            }),
+                                if sel_count > 0 {
+                                    palette.danger
+                                } else {
+                                    palette.surface_alt
+                                },
+                            ),
                         )
                         .clicked()
                     {

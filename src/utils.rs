@@ -197,3 +197,76 @@ pub fn is_virtual_system_dir(path: &Path) -> bool {
         false
     }
 }
+
+/// Checks whether a directory is a protected OS, app-data, or credential location
+/// that automated cleaners/duplicate/empty scanners must never touch.
+pub fn is_protected_dir(path: &Path) -> bool {
+    if is_virtual_system_dir(path) {
+        return true;
+    }
+    let s = path.to_string_lossy();
+    let lower = s.to_ascii_lowercase();
+
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && matches!(
+            name,
+            ".git"
+                | ".svn"
+                | ".hg"
+                | "node_modules"
+                | ".venv"
+                | "__pycache__"
+                | ".ssh"
+                | ".gnupg"
+                | "Trash"
+                | "$Recycle.Bin"
+                | "System Volume Information"
+        )
+    {
+        return true;
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if lower == "/storage/emulated/0/android"
+            || lower.starts_with("/storage/emulated/0/android/")
+            || lower.contains("/android/data")
+            || lower.contains("/android/obb")
+        {
+            return true;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if matches!(
+            s.as_ref(),
+            "/boot" | "/usr" | "/etc" | "/var" | "/opt" | "/bin" | "/sbin" | "/lib" | "/lib64"
+        ) || s.starts_with("/usr/")
+            || s.starts_with("/etc/")
+            || s.starts_with("/var/")
+            || s.starts_with("/boot/")
+            || s.starts_with("/opt/")
+            || lower.contains("/.config")
+            || lower.contains("/.local/share")
+            || lower.contains("/.mozilla")
+            || lower.contains("/.thunderbird")
+        {
+            return true;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if lower.contains(r":\windows")
+            || lower.contains(r":\program files")
+            || lower.contains(r":\programdata")
+            || lower.contains(r"\appdata")
+        {
+            return true;
+        }
+    }
+
+    let _ = lower;
+    false
+}

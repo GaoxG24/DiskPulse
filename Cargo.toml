@@ -1,6 +1,6 @@
 [package]
 name = "diskpulse"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
 description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."
@@ -45,6 +45,7 @@ eframe = { version = "0.38.0", default-features = false, features = [
     "android-native-activity",
 ] }
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
+libc = "0.2"
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1.12"

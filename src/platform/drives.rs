@@ -32,6 +32,25 @@ pub struct QuickPlace {
     pub path: PathBuf,
 }
 
+#[cfg(target_os = "android")]
+fn android_statvfs(path: &std::path::Path) -> (u64, u64) {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+        return (0, 0);
+    };
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) };
+    if rc == 0 {
+        let frsize = stat.f_frsize as u64;
+        let total = (stat.f_blocks as u64).saturating_mul(frsize);
+        let avail = (stat.f_bavail as u64).saturating_mul(frsize);
+        (total, avail)
+    } else {
+        (0, 0)
+    }
+}
+
 /// Discovers local drives and primary user directories across Windows, Linux, macOS, and Android.
 pub fn list_drives() -> Vec<DriveInfo> {
     let mut result = Vec::new();
@@ -40,12 +59,13 @@ pub fn list_drives() -> Vec<DriveInfo> {
     {
         let primary = PathBuf::from("/storage/emulated/0");
         if primary.exists() {
+            let (total_bytes, available_bytes) = android_statvfs(&primary);
             result.push(DriveInfo {
                 name: "Almacenamiento interno".to_string(),
                 mount_point: primary,
-                fs_type: "android".to_string(),
-                total_bytes: 0,
-                available_bytes: 0,
+                fs_type: "Internal".to_string(),
+                total_bytes,
+                available_bytes,
                 is_removable: false,
                 is_cloud_or_virtual: false,
             });
@@ -55,12 +75,13 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 let p = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name != "emulated" && name != "self" && p.is_dir() {
+                    let (total_bytes, available_bytes) = android_statvfs(&p);
                     result.push(DriveInfo {
                         name: format!("SD / USB ({name})"),
                         mount_point: p,
-                        fs_type: "external".to_string(),
-                        total_bytes: 0,
-                        available_bytes: 0,
+                        fs_type: "External".to_string(),
+                        total_bytes,
+                        available_bytes,
                         is_removable: true,
                         is_cloud_or_virtual: false,
                     });
@@ -150,6 +171,13 @@ pub fn list_quick_places() -> Vec<QuickPlace> {
     #[cfg(target_os = "android")]
     {
         let root = PathBuf::from("/storage/emulated/0");
+        if root.exists() {
+            places.push(QuickPlace {
+                label_es: "Almacenamiento",
+                label_en: "Storage",
+                path: root.clone(),
+            });
+        }
         for (es, en, sub) in [
             ("Descargas", "Downloads", "Download"),
             ("Documentos", "Documents", "Documents"),
