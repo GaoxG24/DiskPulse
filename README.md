@@ -1,34 +1,51 @@
 # DiskPulse
 
-**DiskPulse** es un administrador de archivos, analizador de espacio en disco, limpiador de basura y buscador de duplicados gratuito y de código abierto (licencia **MIT**) escrito en **Rust** puro (`eframe`/`egui`), optimizado para consumir poca memoria RAM (~25–45 MB de datos) y funcionar en **Windows**, **Linux**, **macOS** y **Android**.
+**DiskPulse** ayuda a ver en qué se va el espacio, limpiar lo que sobra y ordenar tus archivos. Es gratuito y de código abierto (licencia **MIT**) y tiene tres versiones principales:
 
-## Características principales (v1.0.0)
+| Plataforma | Hecha con | Carpeta | Versión |
+|---|---|---|---|
+| [Android](#android) | Kotlin y Jetpack Compose | [`movil/`](movil) | 1.0.0 |
+| [Windows](#windows) | Rust (`eframe`/`egui`) | [`windows/`](windows) | 1.0.0 |
+| [Linux](#linux) | Rust (`eframe`/`egui`) | [`linux/`](linux) | 1.0.0 |
 
-- **Explorador de Archivos estilo Windows**:
-  - Panel lateral izquierdo con **Acceso rápido** (*Este equipo*, *Inicio*, *Documentos*, *Descargas*, *Imágenes*, *Música*, *Videos*), **Dispositivos y unidades** y **Herramientas**.
-  - Barra de navegación (*Atrás*, *Adelante*, *Subir*, *Actualizar*), barra de direcciones editable, breadcrumbs y buscador en tiempo real.
-  - Acciones completas de archivo y carpeta: **Nueva carpeta**, **Copiar**, **Cortar**, **Pegar**, **Renombrar** (`F2`), **Abrir**, **Mover a papelera** (`Del`), **Eliminar permanentemente** (`Shift+Del`), selección múltiple con casillas, menú contextual con clic derecho y **Propiedades**.
-  - Botón **Calcular tamaños** integrado para ver tamaños totales y barras de porcentaje directamente en cada carpeta, además de **Top 500 archivos pesados** y **desglose por tipo de archivo**.
-- **Limpiador de Temporales y Basura**:
-  - Detecta temporales del sistema/usuario, miniaturas, cachés web de navegadores (sin tocar contraseñas ni historial), cachés de desarrollo/paquetes (`yay`, `pip`, `npm`, `cargo`, `gradle`), shaders GPU, registros (`.log`/`.dmp`) y papelera.
-  - Etiquetas claras de seguridad (`SEGURO`, `RECACHÉ`, `REVISAR`).
-- **Buscador de Archivos Duplicados**:
-  - Pipeline rápido en 3 fases: **Tamaño exacto -> Hash parcial -> BLAKE3 completo** con selección inteligente (*Conservar más antiguo* / *Conservar más reciente*).
-- **Buscador de Carpetas Vacías**: Limpieza ordenada de abajo hacia arriba.
+Los instaladores se descargan desde [Releases](../../releases).
 
-## Estructura del repositorio
+## Android
 
-| Carpeta | Contenido |
-|---|---|
-| `movil/` | App Android (Kotlin). Sus versiones se publican con etiquetas `movil-v*`. |
-| `windows/` | App en Rust para Windows y su instalador. |
-| `linux/` | App en Rust para Linux y su instalador. De aqui salen tambien las versiones de macOS y Android en Rust. |
+App para teléfonos con Android 8.0 o superior. Al abrirla, muestra cuánto espacio está usado y libre, y cuánto ocupa cada tipo de archivo. Para explorar y limpiar pide el acceso a los archivos, y para ver el tamaño y el uso de las apps, el acceso de uso.
 
-Las versiones de escritorio se publican con etiquetas `v*`.
+- **Archivos:** explorar, buscar, copiar, mover, renombrar y crear carpetas, tanto en el teléfono como en tarjetas SD o memorias USB.
+- **Comprimir y extraer:** crea ZIP, 7z y TAR.GZ; extrae además RAR y otros formatos TAR. ZIP y 7z admiten contraseña.
+- **Limpiar:** analiza el almacenamiento y propone qué borrar (miniaturas y temporales, carpetas vacías, instaladores APK sobrantes, entre otros). La caché de las apps se borra con la confirmación de Android.
+- **Archivos grandes y duplicados:** los duplicados se confirman por tamaño, huella parcial y huella SHA-256 completa.
+- **Fotos parecidas:** agrupa ráfagas y copias casi iguales para que elijas cuál conservar.
+- **WhatsApp:** revisa las fotos, videos, audios y estados recibidos.
+- **Apps:** cuánto ocupa cada una y cuáles no usas.
+- **Papelera y recuperación:** lo que eliminas va a la papelera y se puede restaurar. El **borrado seguro** sobrescribe el archivo y es irreversible.
+- **Aviso de poco espacio:** una notificación opcional cuando queda menos del porcentaje que elijas.
 
-Ramas: `movil`, `windows` y `linux` cambian solo la carpeta de su mismo nombre.
+La transferencia de teléfono a teléfono aparece como **beta y todavía no está disponible**.
 
-## Instalar en Linux desde el Release
+## Windows
+
+Programa de escritorio con cuatro pestañas:
+
+- **Explorador:** acceso rápido y unidades a la izquierda, barra de direcciones y buscador. Permite crear carpetas, copiar, cortar, pegar, renombrar (`F2`), abrir y ver propiedades. `Supr` envía a la Papelera de reciclaje y `Shift+Supr` elimina para siempre. Calcula el tamaño de cada carpeta, y muestra los archivos más grandes y el reparto por tipo.
+- **Limpiador de basura:** temporales del usuario y de Windows, caché de Chrome, Brave, Edge y Firefox, cachés de desarrollo (`pip`, `npm`, `cargo`, `gradle`), shaders de NVIDIA, AMD y DirectX, registros y volcados de error. No incluye la Papelera de reciclaje.
+- **Duplicados:** compara tamaño, huella parcial y huella BLAKE3 completa, y deja conservar el más antiguo o el más reciente.
+- **Carpetas vacías:** las encuentra y las borra.
+
+**Instalación:** ejecuta `DiskPulse-Setup-x86_64.exe` (crea accesos directos y desinstalador), o usa la versión portátil `DiskPulse-windows-x86_64-portable.zip` sin instalar.
+
+## Linux
+
+Comparte las cuatro pestañas de la versión de Windows (**Explorador**, **Limpiador de basura**, **Duplicados** y **Carpetas vacías**) y cambia en lo propio del sistema:
+
+- **Limpiador:** temporales propios en `/tmp` y miniaturas; caché de Chrome, Chromium, Brave, Firefox, Edge, Vivaldi y Opera; cachés de paquetes y desarrollo (`yay`, `paru`, `pip`, `npm`, `pnpm`, `yarn`, `cargo`, `gradle`, Go); shaders de NVIDIA y Mesa; registros; y la papelera del usuario.
+- **Unidades:** oculta los montajes internos del sistema para mostrar solo los útiles.
+- **Memoria:** muestra cuánta RAM está usando el programa.
+
+**Instalación:**
 
 ```bash
 tar -xzf DiskPulse-linux-x86_64.tar.gz
@@ -36,6 +53,24 @@ cd diskpulse-linux-x86_64
 bash install.sh
 ```
 
+Se instala para tu usuario, en `~/.local/bin`, y aparece en el menú de aplicaciones.
+
+## Limpieza con cuidado
+
+En Windows y Linux cada categoría lleva una etiqueta: **SEGURO**, **RECACHÉ** (se vuelve a generar solo) o **REVISAR** (míralo antes). La caché de navegadores no toca contraseñas, sesiones ni historial.
+
+## Estructura del repositorio
+
+| Carpeta | Contenido |
+|---|---|
+| `movil/` | App Android. Sus versiones se publican con etiquetas `movil-v*`. |
+| `windows/` | App en Rust para Windows y su instalador. |
+| `linux/` | App en Rust para Linux y su instalador. De aquí salen también las versiones en Rust para macOS y Android. |
+
+Las versiones de escritorio se publican con etiquetas `v*`.
+
+Ramas: `movil`, `windows` y `linux` cambian solo la carpeta de su mismo nombre.
+
 ## Licencia
 
-Distribuido bajo licencia **MIT**. Consulta [`LICENSE`](LICENSE).
+Distribuido bajo licencia **MIT**. Las librerías y fuentes de terceros de la app Android conservan sus propias licencias. Todo está en [`LICENSE`](LICENSE).
