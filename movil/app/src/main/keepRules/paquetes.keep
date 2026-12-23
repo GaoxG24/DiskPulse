@@ -1,3 +1,0 @@
-# Sin esto R8 movía clases internas de Kotlin fuera de su paquete y la versión final se cerraba al abrir
-# (IllegalAccessError).
--keeppackagenames kotlin.**,kotlinx.**,androidx.**
