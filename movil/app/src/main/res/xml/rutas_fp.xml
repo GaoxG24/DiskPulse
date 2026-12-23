@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path name="ext" path="." />
+    <!-- Tarjetas SD y memorias USB, para abrir sus archivos con otras apps. -->
+    <root-path name="unidades" path="storage/" />
+</paths>
