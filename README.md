@@ -4,9 +4,9 @@
 
 | Plataforma | Hecha con | Carpeta | Versión |
 |---|---|---|---|
-| [Android](#android) | Rust (`eframe`/`egui`) + puente JNI | [`movil/`](../../tree/main/movil) | 2.0.1 |
-| [Windows](#windows) | Rust (`eframe`/`egui`) | [`windows/`](../../tree/main/windows) | 2.0.1 |
-| [Linux](#linux) | Rust (`eframe`/`egui`) | [`linux/`](../../tree/main/linux) | 2.0.1 |
+| [Android](#android) | Rust (`eframe`/`egui`) + puente JNI | [`movil/`](../../tree/main/movil) | 2.0.2 |
+| [Windows](#windows) | Rust (`eframe`/`egui`) | [`windows/`](../../tree/main/windows) | 2.0.2 |
+| [Linux](#linux) | Rust (`eframe`/`egui`) | [`linux/`](../../tree/main/linux) | 2.0.2 |
 
 Los instaladores se descargan desde [Releases](../../releases).
 
