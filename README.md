@@ -4,9 +4,9 @@
 
 | Plataforma | Hecha con | Carpeta | Versión |
 |---|---|---|---|
-| [Android](#android) | Kotlin y Jetpack Compose | [`movil/`](movil) | 1.0.0 |
-| [Windows](#windows) | Rust (`eframe`/`egui`) | [`windows/`](windows) | 1.0.0 |
-| [Linux](#linux) | Rust (`eframe`/`egui`) | [`linux/`](linux) | 1.0.0 |
+| [Android](#android) | Kotlin y Jetpack Compose | [`movil/`](../../tree/main/movil) | 1.0.0 |
+| [Windows](#windows) | Rust (`eframe`/`egui`) | [`windows/`](../../tree/main/windows) | 1.0.0 |
+| [Linux](#linux) | Rust (`eframe`/`egui`) | [`linux/`](../../tree/main/linux) | 1.0.0 |
 
 Los instaladores se descargan desde [Releases](../../releases).
 
@@ -69,7 +69,7 @@ En Windows y Linux cada categoría lleva una etiqueta: **SEGURO**, **RECACHÉ** 
 
 Cada plataforma publica sus versiones con su propia etiqueta: `movil-v*`, `windows-v*` y `linux-v*`.
 
-Ramas: `movil`, `windows` y `linux` cambian solo la carpeta de su mismo nombre.
+Ramas: `movil`, `windows` y `linux` contienen solo su carpeta, además de este `README` y la `LICENSE`. Se trabaja en la rama de cada plataforma y luego se une a `main`.
 
 ## Licencia
 
