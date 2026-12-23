@@ -196,15 +196,17 @@ pub fn draw_card(
     palette: Palette,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    let inner_w = (outer_width - (padding as f32) * 2.0).max(40.0);
+    let inner_w = (outer_width - (padding as f32) * 2.0 - 2.0).max(40.0);
     egui::Frame::new()
         .fill(palette.surface)
         .stroke(Stroke::new(1.0, alpha(palette.border, 0.85)))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(padding))
         .show(ui, |ui| {
-            ui.set_width(inner_w);
-            add_contents(ui);
+            ui.vertical(|ui| {
+                ui.set_width(inner_w);
+                add_contents(ui);
+            });
         });
 }
 
@@ -304,9 +306,12 @@ pub fn draw_tarjeta_hero(
         .inner_margin(Margin::same(padding));
 
     let bg_idx = ui.painter().add(Shape::Noop);
+    let inner_w = (ui.available_width() - (padding as f32) * 2.0 - 2.0).max(80.0);
     let resp = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        add_contents(ui);
+        ui.vertical(|ui| {
+            ui.set_width(inner_w);
+            add_contents(ui);
+        });
     });
     let rect = resp.response.rect;
 
@@ -315,17 +320,6 @@ pub fn draw_tarjeta_hero(
         rect,
         CornerRadius::same(22),
         lerp_color(c_left, c_right, 0.35),
-    ));
-
-    // Right accent tint band + rotated filing drawer silhouettes
-    let right_tint = Rect::from_min_max(
-        Pos2::new(rect.left() + rect.width() * 0.45, rect.top()),
-        rect.right_bottom(),
-    );
-    bg_shapes.push(Shape::rect_filled(
-        right_tint,
-        CornerRadius::same(22),
-        alpha(c_right, 0.48),
     ));
 
     let sil_w = 116.0;
