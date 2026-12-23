@@ -194,7 +194,7 @@ pub fn is_protected_dir(path: &Path) -> bool {
     if lower.contains(r":\windows")
         || lower.contains(r":\program files")
         || lower.contains(r":\programdata")
-        || lower.contains(r"\appdata")
+        || (lower.contains(r"\appdata") && !lower.contains(r"\appdata\local\temp"))
     {
         return true;
     }
