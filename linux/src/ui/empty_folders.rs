@@ -133,13 +133,7 @@ impl EmptyFoldersState {
                         ))
                         .clicked()
                     {
-                        if cfg!(target_os = "android")
-                            && !crate::platform::android_perm::has_all_files_access()
-                        {
-                            cmds.push(AppCommand::RequestAndroidStoragePerm);
-                        } else {
-                            self.start_scan(ui.ctx());
-                        }
+                        self.start_scan(ui.ctx());
                     }
 
                     ui.checkbox(
@@ -257,7 +251,7 @@ impl EmptyFoldersState {
                 }
 
                 let avail = ui.available_width().max(220.0);
-                let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+                let open_w = 52.0;
                 let path_w = (avail - 32.0 - open_w - 22.0).max(110.0);
 
                 let len = res.folders.len();
@@ -285,8 +279,7 @@ impl EmptyFoldersState {
                                             egui::Label::new(RichText::new(&p_str).size(12.0))
                                                 .truncate(),
                                         );
-                                        if !cfg!(target_os = "android")
-                                            && ui.small_button(tr.open()).clicked()
+                                        if ui.small_button(tr.open()).clicked()
                                             && let Err(e) = actions::open_location(&item.path)
                                         {
                                             cmds.push(AppCommand::SetStatus(e));

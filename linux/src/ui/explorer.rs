@@ -448,8 +448,7 @@ impl ExplorerState {
                             if ui.add(outline_button(tr.refresh())).clicked() {
                                 self.reload_entries();
                             }
-                            if !cfg!(target_os = "android")
-                                && ui.add(outline_button(tr.browse())).clicked()
+                            if ui.add(outline_button(tr.browse())).clicked()
                                 && let Some(folder) = actions::pick_folder()
                             {
                                 self.navigate_to(ExplorerLocation::Folder(folder), true);
@@ -651,15 +650,13 @@ impl ExplorerState {
                                     .unwrap_or_default();
                                 self.rename_target = Some(p.clone());
                             }
-                            if !cfg!(target_os = "android")
-                                && ui.add(outline_button(tr.open_system())).clicked()
+                            if ui.add(outline_button(tr.open_system())).clicked()
                                 && let Err(e) = actions::open_location(&cur_dir)
                             {
                                 self.error_dialog = Some(e);
                             }
 
-                            if !cfg!(target_os = "android")
-                                && ui
+                            if ui
                                     .add_enabled(
                                         sel_count > 0,
                                         solid_button(
@@ -761,13 +758,7 @@ impl ExplorerState {
                                 ))
                                 .clicked()
                             {
-                                if cfg!(target_os = "android")
-                                    && !crate::platform::android_perm::has_all_files_access()
-                                {
-                                    cmds.push(AppCommand::RequestAndroidStoragePerm);
-                                } else {
-                                    self.start_size_scan(ui.ctx(), cur_dir.clone());
-                                }
+                                self.start_size_scan(ui.ctx(), cur_dir.clone());
                             }
 
                             ui.checkbox(
@@ -805,7 +796,7 @@ impl ExplorerState {
                         .unwrap_or_default();
                     self.rename_target = Some(sel_paths[0].clone());
                 } else if del_pressed && sel_count > 0 {
-                    let to_trash = !shift_held && !cfg!(target_os = "android");
+                    let to_trash = !shift_held;
                     let desc = if sel_count == 1 {
                         sel_paths[0].to_string_lossy().to_string()
                     } else {
@@ -1308,7 +1299,7 @@ impl ExplorerState {
                 let mut nav_target: Option<PathBuf> = None;
                 let mut open_file_target: Option<PathBuf> = None;
                 let mut ctx_action: Option<ContextAction> = None;
-                let row_h = if cfg!(target_os = "android") { 36.0 } else { 26.0 };
+                let row_h = 26.0;
 
                 egui::ScrollArea::vertical()
                     .id_salt("explorer_details_scroll")
@@ -1361,27 +1352,17 @@ impl ExplorerState {
                                             .truncate(),
                                         );
                                         if resp.clicked() {
-                                            if cfg!(target_os = "android") {
-                                                if row.is_dir {
-                                                    nav_target = Some(row.path.clone());
-                                                } else if is_sel {
+                                            let ctrl = ui
+                                                .input(|i| i.modifiers.ctrl || i.modifiers.command);
+                                            if ctrl {
+                                                if is_sel {
                                                     self.selected_paths.remove(&row.path);
                                                 } else {
                                                     self.selected_paths.insert(row.path.clone());
                                                 }
                                             } else {
-                                                let ctrl = ui
-                                                    .input(|i| i.modifiers.ctrl || i.modifiers.command);
-                                                if ctrl {
-                                                    if is_sel {
-                                                        self.selected_paths.remove(&row.path);
-                                                    } else {
-                                                        self.selected_paths.insert(row.path.clone());
-                                                    }
-                                                } else {
-                                                    self.selected_paths.clear();
-                                                    self.selected_paths.insert(row.path.clone());
-                                                }
+                                                self.selected_paths.clear();
+                                                self.selected_paths.insert(row.path.clone());
                                             }
                                         }
                                         if resp.double_clicked() {
@@ -1398,8 +1379,7 @@ impl ExplorerState {
                                                     Some(ContextAction::Open(row.path.clone()));
                                                 ui.close();
                                             }
-                                            if !cfg!(target_os = "android")
-                                                && ui.button(tr.open_system()).clicked()
+                                            if ui.button(tr.open_system()).clicked()
                                             {
                                                 ctx_action = Some(ContextAction::OpenSystem(
                                                     row.path.clone(),
@@ -1428,8 +1408,7 @@ impl ExplorerState {
                                                 ui.close();
                                             }
                                             ui.separator();
-                                            if !cfg!(target_os = "android")
-                                                && ui.button(tr.move_to_trash()).clicked()
+                                            if ui.button(tr.move_to_trash()).clicked()
                                             {
                                                 ctx_action = Some(ContextAction::Trash(
                                                     row.path.clone(),
@@ -1701,8 +1680,7 @@ impl ExplorerState {
                                             self.selected_paths.insert(f.path.clone());
                                         }
                                         resp.context_menu(|ui| {
-                                            if !cfg!(target_os = "android")
-                                                && ui.button(tr.open_system()).clicked()
+                                            if ui.button(tr.open_system()).clicked()
                                             {
                                                 let _ = actions::open_location(&f.path);
                                                 ui.close();

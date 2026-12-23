@@ -238,15 +238,9 @@ fn merge_top_files(
     }
 }
 
-#[cfg(unix)]
 fn device_id(meta: &std::fs::Metadata) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     Some(meta.dev())
-}
-
-#[cfg(not(unix))]
-fn device_id(_meta: &std::fs::Metadata) -> Option<u64> {
-    None
 }
 
 fn scan_subtree(
