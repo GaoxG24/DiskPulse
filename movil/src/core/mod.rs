@@ -69,11 +69,60 @@ pub fn dir_size(path: &std::path::Path) -> u64 {
             return 0;
         }
     }
-    jwalk::WalkDir::new(path)
-        .skip_hidden(false)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.metadata().map(|m| m.len()).unwrap_or(0))
-        .sum()
+    let mut total = 0u64;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    walk_tree(
+        path,
+        &cancel,
+        |_, _| true,
+        |_, _, meta| {
+            total = total.saturating_add(meta.len());
+        },
+    );
+    total
+}
+
+/// Iteratively walks `root` with `std::fs::read_dir` (never using `jwalk` or the global Rayon pool),
+/// skipping symlinks and stopping promptly when `cancel` is set.
+pub fn walk_tree(
+    root: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut enter_dir: impl FnMut(&std::path::Path, usize) -> bool,
+    mut on_file: impl FnMut(&std::path::Path, &str, &std::fs::Metadata),
+) {
+    use std::sync::atomic::Ordering;
+
+    if cancel.load(Ordering::Relaxed) || !enter_dir(root, 0) {
+        return;
+    }
+    let mut stack: Vec<(std::path::PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let p = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if meta.is_dir() {
+                let next_depth = depth + 1;
+                if enter_dir(&p, next_depth) {
+                    stack.push((p, next_depth));
+                }
+            } else if meta.is_file() {
+                on_file(&p, &name, &meta);
+            }
+        }
+    }
 }

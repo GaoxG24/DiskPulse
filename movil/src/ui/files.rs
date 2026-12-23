@@ -19,6 +19,7 @@ use crate::platform::android_bridge;
 use crate::theme::{
     CasillaIcon, Palette, draw_card_box, draw_casilla, heading_font, outline_pill_btn, pill_btn,
 };
+use crate::ui::preview::{AsyncImageCache, PreviewAction, draw_item_thumb, show_preview_modal};
 use crate::ui::{UiNav, kind_casilla_icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub struct FilesState {
     confirm_trash: bool,
     compress_dlg: Option<CompressDialog>,
     extract_prompt: Option<ExtractPrompt>,
+    preview_item: Option<Arch>,
     busy: bool,
     rx: Option<Receiver<Result<String, String>>>,
 }
@@ -90,11 +92,53 @@ impl FilesState {
             confirm_trash: false,
             compress_dlg: None,
             extract_prompt: None,
+            preview_item: None,
             busy: false,
             rx: None,
         };
         s.reload();
         s
+    }
+
+    pub fn can_go_up(&self, rutas: &Rutas) -> bool {
+        !self.history.is_empty() || !rutas.roots.contains(&self.current_dir)
+    }
+
+    pub fn has_modal_open(&self) -> bool {
+        self.preview_item.is_some()
+            || self.props_target.is_some()
+            || self.rename_target.is_some()
+            || self.new_folder_open
+            || self.confirm_trash
+            || self.compress_dlg.is_some()
+            || self.extract_prompt.is_some()
+    }
+
+    pub fn close_top_modal(&mut self) -> bool {
+        if self.preview_item.take().is_some() {
+            return true;
+        }
+        if self.props_target.take().is_some() {
+            return true;
+        }
+        if self.rename_target.take().is_some() {
+            return true;
+        }
+        if self.new_folder_open {
+            self.new_folder_open = false;
+            return true;
+        }
+        if self.confirm_trash {
+            self.confirm_trash = false;
+            return true;
+        }
+        if self.compress_dlg.take().is_some() {
+            return true;
+        }
+        if self.extract_prompt.take().is_some() {
+            return true;
+        }
+        false
     }
 
     pub fn navigate_to(&mut self, dir: PathBuf) {
@@ -192,6 +236,7 @@ impl FilesState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -200,6 +245,7 @@ impl FilesState {
         rutas: &Rutas,
         trash: &TrashStore,
         volumes: &[VolumeInfo],
+        cache: &mut AsyncImageCache,
         nav: &mut Vec<UiNav>,
     ) {
         self.poll(nav);
@@ -490,15 +536,20 @@ impl FilesState {
                                 let is_sel = self.selected.contains(&item.path);
                                 ui.allocate_ui(egui::vec2(cw, 118.0), |ui| {
                                     let tint = if is_sel { Some(pal.primary) } else { None };
+                                    let mut open_prev = false;
                                     let resp = draw_card_box(ui, pal, tint, 10, |ui| {
                                         ui.set_width((cw - 22.0).max(80.0));
                                         ui.horizontal(|ui| {
-                                            draw_casilla(
-                                                ui,
-                                                38.0,
-                                                pal.kind_color(item.kind),
-                                                kind_casilla_icon(item.kind),
-                                            );
+                                            if item.is_dir {
+                                                draw_casilla(
+                                                    ui,
+                                                    38.0,
+                                                    pal.kind_color(item.kind),
+                                                    kind_casilla_icon(item.kind),
+                                                );
+                                            } else if draw_item_thumb(ui, cache, pal, item, 38.0).clicked() {
+                                                open_prev = true;
+                                            }
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::TOP),
                                                 |ui| {
@@ -534,7 +585,9 @@ impl FilesState {
                                                 .color(pal.text_muted),
                                         );
                                     });
-                                    if resp.interact(Sense::click()).clicked() {
+                                    if open_prev {
+                                        self.preview_item = Some(item.clone());
+                                    } else if resp.interact(Sense::click()).clicked() {
                                         if !self.selected.is_empty() {
                                             if is_sel {
                                                 self.selected.remove(&item.path);
@@ -543,6 +596,12 @@ impl FilesState {
                                             }
                                         } else if item.is_dir {
                                             open_dir = Some(item.path.clone());
+                                        } else if matches!(
+                                            item.kind,
+                                            crate::models::FileKind::Image
+                                                | crate::models::FileKind::Video
+                                        ) {
+                                            self.preview_item = Some(item.clone());
                                         } else {
                                             open_file = Some(item.path.clone());
                                         }
@@ -556,6 +615,7 @@ impl FilesState {
                     for item in &filtered {
                         let is_sel = self.selected.contains(&item.path);
                         let tint = if is_sel { Some(pal.primary) } else { None };
+                        let mut open_prev = false;
                         let resp = draw_card_box(ui, pal, tint, 11, |ui| {
                             ui.horizontal(|ui| {
                                 let mut checked = is_sel;
@@ -566,14 +626,20 @@ impl FilesState {
                                         self.selected.remove(&item.path);
                                     }
                                 }
-                                draw_casilla(
-                                    ui,
-                                    40.0,
-                                    pal.kind_color(item.kind),
-                                    kind_casilla_icon(item.kind),
-                                );
+                                if item.is_dir {
+                                    draw_casilla(
+                                        ui,
+                                        40.0,
+                                        pal.kind_color(item.kind),
+                                        kind_casilla_icon(item.kind),
+                                    );
+                                } else if draw_item_thumb(ui, cache, pal, item, 40.0).clicked() {
+                                    open_prev = true;
+                                }
                                 ui.add_space(6.0);
+                                let tw = ui.available_width().max(80.0);
                                 ui.vertical(|ui| {
+                                    ui.set_width(tw);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(&item.name)
@@ -596,7 +662,9 @@ impl FilesState {
                                 });
                             });
                         });
-                        if resp.interact(Sense::click()).clicked() {
+                        if open_prev {
+                            self.preview_item = Some(item.clone());
+                        } else if resp.interact(Sense::click()).clicked() {
                             if !self.selected.is_empty() {
                                 if is_sel {
                                     self.selected.remove(&item.path);
@@ -605,6 +673,11 @@ impl FilesState {
                                 }
                             } else if item.is_dir {
                                 open_dir = Some(item.path.clone());
+                            } else if matches!(
+                                item.kind,
+                                crate::models::FileKind::Image | crate::models::FileKind::Video
+                            ) {
+                                self.preview_item = Some(item.clone());
                             } else {
                                 open_file = Some(item.path.clone());
                             }
@@ -628,6 +701,20 @@ impl FilesState {
         }
 
         // Diálogos modales
+        if let Some(prev) = self.preview_item.clone() {
+            let is_sel = self.selected.contains(&prev.path);
+            match show_preview_modal(ui.ctx(), cache, pal, tr, &prev, Some(is_sel)) {
+                PreviewAction::ToggleSelect => {
+                    if is_sel {
+                        self.selected.remove(&prev.path);
+                    } else {
+                        self.selected.insert(prev.path);
+                    }
+                }
+                PreviewAction::Close => self.preview_item = None,
+                PreviewAction::None => {}
+            }
+        }
         self.show_dialogs(ui, pal, tr, rutas, trash, nav);
     }
 
