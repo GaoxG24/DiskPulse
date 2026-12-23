@@ -97,13 +97,8 @@ impl Palette {
         ctx.set_visuals(visuals);
 
         let mut style = (*ctx.global_style()).clone();
-        if cfg!(target_os = "android") {
-            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-            style.spacing.button_padding = egui::vec2(12.0, 8.0);
-        } else {
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(11.0, 5.5);
-        }
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(11.0, 5.5);
         ctx.set_global_style(style);
     }
 }

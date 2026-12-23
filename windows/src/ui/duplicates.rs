@@ -208,13 +208,7 @@ impl DuplicatesState {
                         ))
                         .clicked()
                     {
-                        if cfg!(target_os = "android")
-                            && !crate::platform::android_perm::has_all_files_access()
-                        {
-                            cmds.push(AppCommand::RequestAndroidStoragePerm);
-                        } else {
-                            self.start_scan(ui.ctx());
-                        }
+                        self.start_scan(ui.ctx());
                     }
 
                     ui.checkbox(&mut self.stay_on_fs, tr.stay_on_fs());
@@ -342,8 +336,7 @@ impl DuplicatesState {
                             .collect()
                     };
 
-                    if !cfg!(target_os = "android")
-                        && ui
+                    if ui
                             .add_enabled(
                                 sel_count > 0,
                                 solid_button(
@@ -455,7 +448,7 @@ impl DuplicatesState {
                 let avail = ui.available_width().max(220.0);
                 let show_date = avail >= 560.0;
                 let date_w = if show_date { 110.0 } else { 0.0 };
-                let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+                let open_w = 52.0;
                 let path_w = (avail - 40.0 - date_w - open_w - 28.0).max(100.0);
 
                 egui::ScrollArea::vertical()
@@ -538,8 +531,7 @@ impl DuplicatesState {
                                                         ),
                                                     );
                                                 }
-                                                if !cfg!(target_os = "android")
-                                                    && ui.small_button(tr.open()).clicked()
+                                                if ui.small_button(tr.open()).clicked()
                                                     && let Err(e) = actions::open_location(&f.path)
                                                 {
                                                     cmds.push(AppCommand::SetStatus(e));

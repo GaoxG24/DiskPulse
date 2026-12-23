@@ -127,85 +127,29 @@ fn build_rules() -> Vec<CategoryRule> {
         .as_ref()
         .map(|b| b.data_local_dir().to_path_buf())
         .unwrap_or_else(|| home.join(".local/share"));
-    let config_dir = base
-        .as_ref()
-        .map(|b| b.config_dir().to_path_buf())
-        .unwrap_or_else(|| home.join(".config"));
 
     // 1. OS & User Temporary Files
     let mut temp_roots = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        temp_roots.push(std::env::temp_dir());
-        temp_roots.push(cache_dir.join("thumbnails"));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        temp_roots.push(std::env::temp_dir());
-        temp_roots.push(data_dir.join("Temp"));
-        temp_roots.push(PathBuf::from(r"C:\Windows\Temp"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        temp_roots.push(std::env::temp_dir());
-        temp_roots.push(cache_dir.join("TemporaryItems"));
-    }
-    #[cfg(target_os = "android")]
-    {
-        temp_roots.push(PathBuf::from("/storage/emulated/0/DCIM/.thumbnails"));
-        temp_roots.push(PathBuf::from("/storage/emulated/0/Pictures/.thumbnails"));
-        temp_roots.push(PathBuf::from("/storage/emulated/0/Movies/.thumbnails"));
-    }
+    temp_roots.push(std::env::temp_dir());
+    temp_roots.push(data_dir.join("Temp"));
+    temp_roots.push(PathBuf::from(r"C:\Windows\Temp"));
 
     // 2. Browser Caches (Cache directories ONLY, never profiles/passwords/history)
-    #[allow(unused_mut)]
     let mut browser_roots = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        for b in [
-            "google-chrome",
-            "chromium",
-            "BraveSoftware",
-            "mozilla",
-            "microsoft-edge",
-            "vivaldi",
-            "opera",
-        ] {
-            browser_roots.push(cache_dir.join(b));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        for rel in [
-            r"Google\Chrome\User Data\Default\Cache",
-            r"Google\Chrome\User Data\Default\Code Cache",
-            r"BraveSoftware\Brave-Browser\User Data\Default\Cache",
-            r"BraveSoftware\Brave-Browser\User Data\Default\Code Cache",
-            r"Microsoft\Edge\User Data\Default\Cache",
-            r"Mozilla\Firefox\Profiles",
-        ] {
-            browser_roots.push(data_dir.join(rel));
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        for b in [
-            "Google/Chrome",
-            "BraveSoftware/Brave-Browser",
-            "Firefox/Profiles",
-            "com.apple.Safari",
-        ] {
-            browser_roots.push(cache_dir.join(b));
-        }
+    for rel in [
+        r"Google\Chrome\User Data\Default\Cache",
+        r"Google\Chrome\User Data\Default\Code Cache",
+        r"BraveSoftware\Brave-Browser\User Data\Default\Cache",
+        r"BraveSoftware\Brave-Browser\User Data\Default\Code Cache",
+        r"Microsoft\Edge\User Data\Default\Cache",
+        r"Mozilla\Firefox\Profiles",
+    ] {
+        browser_roots.push(data_dir.join(rel));
     }
 
     // 3. Package Managers, Build & Dev Caches (desktop only)
-    #[allow(unused_mut)]
     let mut dev_roots = Vec::new();
-    #[cfg(not(target_os = "android"))]
     for p in [
-        cache_dir.join("yay"),
-        cache_dir.join("paru"),
         cache_dir.join("pip"),
         cache_dir.join("pnpm"),
         cache_dir.join("go-build"),
@@ -221,59 +165,19 @@ fn build_rules() -> Vec<CategoryRule> {
     }
 
     // 4. GPU Shaders & App Caches
-    #[allow(unused_mut)]
     let mut app_cache_roots = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        app_cache_roots.push(cache_dir.join("nvidia"));
-        app_cache_roots.push(cache_dir.join("mesa_shader_cache"));
-        app_cache_roots.push(cache_dir.join("mesa_shader_cache_db"));
-        app_cache_roots.push(cache_dir.join("tracker3"));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        app_cache_roots.push(data_dir.join(r"NVIDIA\DXCache"));
-        app_cache_roots.push(data_dir.join(r"NVIDIA\GLCache"));
-        app_cache_roots.push(data_dir.join(r"D3DSCache"));
-        app_cache_roots.push(data_dir.join(r"AMD\DxCache"));
-    }
+    app_cache_roots.push(data_dir.join(r"NVIDIA\DXCache"));
+    app_cache_roots.push(data_dir.join(r"NVIDIA\GLCache"));
+    app_cache_roots.push(data_dir.join(r"D3DSCache"));
+    app_cache_roots.push(data_dir.join(r"AMD\DxCache"));
 
     // 5. Logs & Crash Dumps
-    #[allow(unused_mut)]
     let mut log_roots = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        log_roots.push(home.join(".local/state"));
-        log_roots.push(config_dir.join("discord/Crashpad"));
-        log_roots.push(config_dir.join("Code/logs"));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        log_roots.push(data_dir.join("CrashDumps"));
-        log_roots.push(PathBuf::from(r"C:\Windows\Logs"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        log_roots.push(home.join("Library/Logs"));
-    }
-    #[cfg(target_os = "android")]
-    {
-        log_roots.push(PathBuf::from("/storage/emulated/0/Download"));
-        log_roots.push(PathBuf::from("/storage/emulated/0/Documents"));
-    }
-    let _ = (&config_dir, &data_dir);
+    log_roots.push(data_dir.join("CrashDumps"));
+    log_roots.push(PathBuf::from(r"C:\Windows\Logs"));
 
     // 6. Trash / Recycle Bin
-    #[allow(unused_mut)]
-    let mut trash_roots = Vec::new();
-    #[cfg(target_os = "linux")]
-    {
-        trash_roots.push(data_dir.join("Trash/files"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        trash_roots.push(home.join(".Trash"));
-    }
+    let trash_roots = Vec::new();
 
     vec![
         CategoryRule {
@@ -302,8 +206,8 @@ fn build_rules() -> Vec<CategoryRule> {
             id: "dev_caches",
             title_es: "Caché de Paquetes y Desarrollo",
             title_en: "Package & Developer Caches",
-            desc_es: "yay, paru, pip, npm/pnpm, Cargo, Gradle, Go build",
-            desc_en: "yay, paru, pip, npm/pnpm, Cargo, Gradle, Go build",
+            desc_es: "pip, npm/pnpm, Cargo, Gradle, Go build",
+            desc_en: "pip, npm/pnpm, Cargo, Gradle, Go build",
             safety: SafetyLevel::Recache,
             default_checked: false,
             roots: dev_roots,
@@ -396,17 +300,6 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                         };
                         if meta.file_type().is_symlink() {
                             continue;
-                        }
-                        // On Linux `/tmp`, only consider entries owned by current UID
-                        #[cfg(unix)]
-                        if root == std::env::temp_dir() {
-                            use std::os::unix::fs::MetadataExt;
-                            let my_uid = unsafe { libc_geteuid_fallback() };
-                            if let Some(uid) = my_uid
-                                && meta.uid() != uid
-                            {
-                                continue;
-                            }
                         }
                         let (sz, mod_unix) = if meta.is_dir() {
                             dir_size(&path, &cancel)
@@ -560,27 +453,5 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
         total_bytes,
         total_items,
         elapsed: start.elapsed(),
-    }
-}
-
-#[cfg(unix)]
-unsafe fn libc_geteuid_fallback() -> Option<u32> {
-    // Read current user UID from `/proc/self/status` on Linux to avoid extra `libc` dependency.
-    #[cfg(target_os = "linux")]
-    {
-        let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("Uid:") {
-                let mut cols = rest.split_whitespace();
-                let _real = cols.next()?;
-                let eff = cols.next()?.parse::<u32>().ok()?;
-                return Some(eff);
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
     }
 }
