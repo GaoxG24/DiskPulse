@@ -8,8 +8,8 @@ use crate::i18n::Tr;
 use crate::models::{Category, PermissionsState, StorageStats, VolumeInfo};
 use crate::platform::android_bridge;
 use crate::theme::{
-    CasillaIcon, Palette, alpha, draw_anillo, draw_barra, draw_card_box, draw_casilla,
-    draw_tarjeta_hero, heading_font, pill_btn,
+    CasillaIcon, Palette, alpha, draw_anillo, draw_archivador, draw_barra, draw_card_box,
+    draw_casilla, draw_esqueleto, draw_tarjeta_hero, draw_vector_icon, heading_font, pill_btn,
 };
 use crate::ui::{Route, TopTab, UiNav};
 
@@ -87,24 +87,27 @@ impl HomeState {
         self.poll();
 
         egui::ScrollArea::vertical()
+            .id_salt("home_scroll")
             .auto_shrink([false; 2])
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    let (logo_r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                    draw_archivador(ui.painter(), logo_r, [0.45, 0.90, 0.30], 0.0, 0.0);
                     ui.label(
-                        RichText::new("DiskPulse")
-                            .font(heading_font(22.0))
+                        RichText::new("Disk")
+                            .font(heading_font(23.0))
                             .strong()
                             .color(pal.text),
                     );
+                    ui.label(
+                        RichText::new("Pulse")
+                            .font(heading_font(23.0))
+                            .strong()
+                            .color(pal.primary),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(pill_btn(
-                                RichText::new("↻").size(14.0).strong().color(pal.text),
-                                pal.surface_high,
-                            ))
-                            .clicked()
-                        {
+                        if refresh_circle_btn(ui, pal) {
                             self.refresh(ui.ctx());
                         }
                     });
@@ -159,41 +162,83 @@ impl HomeState {
                 }
 
                 draw_tarjeta_hero(ui, pal, 18, |ui| {
-                    ui.label(
-                        RichText::new(tr.internal_storage())
-                            .font(heading_font(16.0))
-                            .strong()
-                            .color(pal.text),
-                    );
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        draw_anillo(
-                            ui,
-                            &segments,
-                            138.0,
-                            15.0,
-                            anim_p,
-                            pal,
-                            &format!("{pct}%"),
-                            tr.used(),
+                    if self.loading && self.storage.total == 0 {
+                        draw_esqueleto(ui, pal, 160.0, 16.0);
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            draw_esqueleto(ui, pal, 132.0, 132.0);
+                            ui.add_space(12.0);
+                            let sw = ui.available_width().max(100.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(sw);
+                                draw_esqueleto(ui, pal, sw * 0.85, 16.0);
+                                ui.add_space(10.0);
+                                draw_esqueleto(ui, pal, sw * 0.72, 16.0);
+                                ui.add_space(10.0);
+                                draw_esqueleto(ui, pal, sw * 0.65, 16.0);
+                            });
+                        });
+                    } else {
+                        ui.label(
+                            RichText::new(tr.internal_storage())
+                                .font(heading_font(16.0))
+                                .strong()
+                                .color(pal.text),
                         );
                         ui.add_space(12.0);
-                        ui.vertical(|ui| {
+                        let hero_w = ui.available_width();
+                        if hero_w >= 300.0 {
+                            ui.horizontal(|ui| {
+                                draw_anillo(
+                                    ui,
+                                    &segments,
+                                    134.0,
+                                    15.0,
+                                    anim_p,
+                                    pal,
+                                    &format!("{pct}%"),
+                                    tr.used(),
+                                );
+                                ui.add_space(12.0);
+                                let sw = ui.available_width().max(110.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width(sw);
+                                    stat_row(ui, tr.used(), &format_bytes(used), pal);
+                                    ui.add_space(6.0);
+                                    stat_row(ui, tr.free(), &format_bytes(self.storage.free), pal);
+                                    ui.add_space(6.0);
+                                    stat_row(ui, tr.total(), &format_bytes(self.storage.total), pal);
+                                });
+                            });
+                        } else {
+                            ui.vertical_centered(|ui| {
+                                draw_anillo(
+                                    ui,
+                                    &segments,
+                                    128.0,
+                                    14.0,
+                                    anim_p,
+                                    pal,
+                                    &format!("{pct}%"),
+                                    tr.used(),
+                                );
+                            });
+                            ui.add_space(10.0);
                             stat_row(ui, tr.used(), &format_bytes(used), pal);
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             stat_row(ui, tr.free(), &format_bytes(self.storage.free), pal);
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             stat_row(ui, tr.total(), &format_bytes(self.storage.total), pal);
-                        });
-                    });
-                    if !known.is_empty() {
-                        ui.add_space(12.0);
-                        ui.horizontal_wrapped(|ui| {
-                            for (cat, _) in &known {
-                                legend_dot(ui, tr.cat_name(*cat), pal.cat_color(*cat), pal);
-                            }
-                            legend_dot(ui, tr.others(), pal.other_ring_color(), pal);
-                        });
+                        }
+                        if !known.is_empty() {
+                            ui.add_space(12.0);
+                            let mut items: Vec<(String, egui::Color32)> = known
+                                .iter()
+                                .map(|(cat, _)| (tr.cat_name(*cat).to_string(), pal.cat_color(*cat)))
+                                .collect();
+                            items.push((tr.others().to_string(), pal.other_ring_color()));
+                            draw_legend_wrapped(ui, &items, pal);
+                        }
                     }
                 });
 
@@ -275,39 +320,29 @@ impl HomeState {
                         });
                 }
 
-                // Botones rápidos (Limpiar / Archivos)
+                // Botones rápidos (Limpiar / Archivos) idénticos a Rapido() en Inicio.kt
                 ui.add_space(12.0);
-                let btn_w = ((ui.available_width() - 10.0) * 0.5).max(120.0);
+                let btn_w = ((ui.available_width() - 12.0) * 0.5).max(120.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_sized(
-                            [btn_w, 54.0],
-                            pill_btn(
-                                RichText::new(tr.clean())
-                                    .font(heading_font(15.0))
-                                    .strong()
-                                    .color(pal.on_primary),
-                                pal.primary,
-                            ),
-                        )
-                        .clicked()
-                    {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if rapido_tile(
+                        ui,
+                        btn_w,
+                        pal.primary,
+                        pal.on_primary,
+                        CasillaIcon::Clean,
+                        tr.clean(),
+                    ) {
                         nav.push(UiNav::Go(Route::Top(TopTab::Clean)));
                     }
-                    ui.add_space(10.0);
-                    if ui
-                        .add_sized(
-                            [btn_w, 54.0],
-                            pill_btn(
-                                RichText::new(tr.nav_files())
-                                    .font(heading_font(15.0))
-                                    .strong()
-                                    .color(pal.on_secondary_container),
-                                pal.secondary_container,
-                            ),
-                        )
-                        .clicked()
-                    {
+                    if rapido_tile(
+                        ui,
+                        btn_w,
+                        pal.secondary_container,
+                        pal.on_secondary_container,
+                        CasillaIcon::Folder,
+                        tr.nav_files(),
+                    ) {
                         nav.push(UiNav::Go(Route::Top(TopTab::Files)));
                     }
                 });
@@ -322,13 +357,12 @@ impl HomeState {
                 );
                 ui.add_space(8.0);
 
-                let card_w = ((ui.available_width() - 12.0) * 0.5).max(140.0);
+                let gap = 12.0;
+                let card_w = ((ui.available_width() - gap) * 0.5).max(140.0);
                 for pair in Category::ALL.chunks(2) {
                     ui.horizontal(|ui| {
-                        for (idx, &cat) in pair.iter().enumerate() {
-                            if idx > 0 {
-                                ui.add_space(12.0);
-                            }
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for &cat in pair {
                             let clicked = category_card(
                                 ui,
                                 card_w,
@@ -368,6 +402,61 @@ impl HomeState {
     }
 }
 
+fn refresh_circle_btn(ui: &mut egui::Ui, pal: &Palette) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    let bg = if resp.hovered() {
+        pal.surface_highest
+    } else {
+        pal.surface_high
+    };
+    let p = ui.painter();
+    p.circle_filled(rect.center(), 17.0, bg);
+    p.circle_stroke(rect.center(), 17.0, Stroke::new(1.0, alpha(pal.border, 0.7)));
+    let c = rect.center();
+    let r = 7.5_f32;
+    let mut pts = Vec::with_capacity(18);
+    for step in 0..=16 {
+        let deg = -35.0 + 285.0 * (step as f32 / 16.0);
+        let rad = deg.to_radians();
+        pts.push(egui::Pos2::new(c.x + r * rad.cos(), c.y + r * rad.sin()));
+    }
+    p.add(egui::epaint::PathShape::line(pts, Stroke::new(1.8, pal.text)));
+    let tip = egui::Pos2::new(c.x + r * (-35.0_f32).to_radians().cos(), c.y + r * (-35.0_f32).to_radians().sin());
+    p.line_segment([tip, egui::Pos2::new(tip.x - 4.5, tip.y - 1.5)], Stroke::new(1.8, pal.text));
+    p.line_segment([tip, egui::Pos2::new(tip.x + 1.0, tip.y - 5.0)], Stroke::new(1.8, pal.text));
+    resp.clicked()
+}
+
+fn rapido_tile(
+    ui: &mut egui::Ui,
+    w: f32,
+    bg: egui::Color32,
+    fg: egui::Color32,
+    icon: CasillaIcon,
+    label: &str,
+) -> bool {
+    let resp = egui::Frame::new()
+        .fill(bg)
+        .corner_radius(CornerRadius::same(22))
+        .inner_margin(Margin::symmetric(14, 14))
+        .show(ui, |ui| {
+            ui.set_width((w - 28.0).max(80.0));
+            ui.horizontal(|ui| {
+                let (ir, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                draw_vector_icon(ui.painter(), ir.center(), 20.0, fg, icon);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(label)
+                        .font(heading_font(15.0))
+                        .strong()
+                        .color(fg),
+                );
+            });
+        })
+        .response;
+    resp.interact(Sense::click()).clicked()
+}
+
 fn stat_row(ui: &mut egui::Ui, label: &str, value: &str, pal: &Palette) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(12.5).color(pal.text_muted));
@@ -382,12 +471,40 @@ fn stat_row(ui: &mut egui::Ui, label: &str, value: &str, pal: &Palette) {
     });
 }
 
-fn legend_dot(ui: &mut egui::Ui, label: &str, col: egui::Color32, pal: &Palette) {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 4.5, col);
-        ui.label(RichText::new(label).size(11.5).color(pal.text_muted));
-    });
+fn draw_legend_wrapped(ui: &mut egui::Ui, items: &[(String, egui::Color32)], pal: &Palette) {
+    let max_w = ui.available_width().max(100.0);
+    let font = egui::FontId::proportional(11.5);
+    let mut rows: Vec<Vec<(String, egui::Color32, f32)>> = vec![Vec::new()];
+    let mut row_w = 0.0_f32;
+    let gap = 12.0_f32;
+    for (label, col) in items {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.clone(), font.clone(), pal.text_muted);
+        let item_w = 14.0 + galley.size().x;
+        let cur = rows.last_mut().unwrap();
+        let needed = if cur.is_empty() { item_w } else { gap + item_w };
+        if !cur.is_empty() && row_w + needed > max_w {
+            rows.push(vec![(label.clone(), *col, item_w)]);
+            row_w = item_w;
+        } else {
+            cur.push((label.clone(), *col, item_w));
+            row_w += needed;
+        }
+    }
+    for row in rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, (label, col, _)) in row.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(6.0);
+                }
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.5, *col);
+                ui.label(RichText::new(label).size(11.5).color(pal.text_muted));
+            }
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -422,7 +539,7 @@ fn category_card(
 
     let mut clicked = false;
     ui.allocate_ui_with_layout(
-        Vec2::new(width, 132.0),
+        Vec2::new(width, 140.0),
         egui::Layout::top_down(egui::Align::LEFT),
         |ui| {
             let fill = crate::theme::lerp_color(pal.surface, col, 0.12);
@@ -432,38 +549,40 @@ fn category_card(
                 .corner_radius(CornerRadius::same(18))
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
-                    ui.set_width((width - 26.0).max(80.0));
-                    draw_casilla(ui, 42.0, col, icon);
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(tr.cat_name(cat))
-                            .font(heading_font(13.5))
-                            .strong()
-                            .color(pal.text),
-                    );
-                    ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width((width - 26.0).max(80.0));
+                        draw_casilla(ui, 42.0, col, icon);
+                        ui.add_space(6.0);
                         ui.label(
-                            RichText::new(val_str)
-                                .font(heading_font(16.0))
+                            RichText::new(tr.cat_name(cat))
+                                .font(heading_font(13.5))
                                 .strong()
                                 .color(pal.text),
                         );
-                        if bytes.is_some() {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let pct_txt = if frac > 0.0 && frac < 0.01 {
-                                    "<1%".to_string()
-                                } else {
-                                    format!("{}%", (frac * 100.0).round() as u32)
-                                };
-                                ui.label(
-                                    RichText::new(pct_txt)
-                                        .size(11.5)
-                                        .color(pal.text_muted),
-                                );
-                            });
-                        }
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(val_str)
+                                    .font(heading_font(16.0))
+                                    .strong()
+                                    .color(pal.text),
+                            );
+                            if bytes.is_some() {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let pct_txt = if frac > 0.0 && frac < 0.01 {
+                                        "<1%".to_string()
+                                    } else {
+                                        format!("{}%", (frac * 100.0).round() as u32)
+                                    };
+                                    ui.label(
+                                        RichText::new(pct_txt)
+                                            .size(11.5)
+                                            .color(pal.text_muted),
+                                    );
+                                });
+                            }
+                        });
+                        draw_barra(ui, frac, col, 5.0, pal);
                     });
-                    draw_barra(ui, frac, col, 5.0, pal);
                 })
                 .response;
             if frame_resp.interact(Sense::click()).clicked() {

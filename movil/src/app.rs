@@ -38,6 +38,8 @@ pub struct DiskPulseMobileApp {
     toast: Option<(String, f64)>,
     fonts_installed: bool,
     last_applied_dark: Option<bool>,
+    splash_handled: bool,
+    startup_perm_prompted: bool,
 }
 
 impl DiskPulseMobileApp {
@@ -59,7 +61,7 @@ impl DiskPulseMobileApp {
         let mut home = HomeState::default();
         home.refresh(&cc.egui_ctx);
 
-        let initial_route = if !prefs.intro_done && !perms.all_files {
+        let initial_route = if !prefs.intro_done || !perms.all_files {
             Route::Permissions
         } else {
             Route::Top(TopTab::Home)
@@ -82,6 +84,8 @@ impl DiskPulseMobileApp {
             toast: None,
             fonts_installed: true,
             last_applied_dark: Some(dark),
+            splash_handled: false,
+            startup_perm_prompted: false,
         }
     }
 
@@ -188,6 +192,20 @@ impl eframe::App for DiskPulseMobileApp {
                     self.splash.show(ui, &pal, &tr);
                 });
             return;
+        }
+
+        if !self.splash_handled {
+            self.splash_handled = true;
+            self.refresh_volumes_and_perms(&ctx);
+            if !self.perms.all_files && !self.prefs.intro_done {
+                self.current_route = Route::Permissions;
+            }
+            if !self.startup_perm_prompted
+                && (!self.perms.media || !self.perms.notifications)
+            {
+                self.startup_perm_prompted = true;
+                android_bridge::request_startup_runtime_perms();
+            }
         }
 
         if safe_top > 0.0 {
@@ -297,14 +315,20 @@ impl eframe::App for DiskPulseMobileApp {
                     .inner_margin(Margin::symmetric(14, 6)),
             )
             .show(ui, |ui| {
-                let avail_w = ui.available_width();
-                let max_w = avail_w.min(840.0);
-                let side_pad = ((avail_w - max_w) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    if side_pad > 0.0 {
-                        ui.add_space(side_pad);
-                    }
-                    ui.allocate_ui(Vec2::new(max_w, ui.available_height()), |ui| {
+                let avail_rect = ui.available_rect_before_wrap();
+                let max_w = avail_rect.width().min(840.0);
+                let side_pad = ((avail_rect.width() - max_w) * 0.5).max(0.0);
+                let content_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(avail_rect.left() + side_pad, avail_rect.top()),
+                    Vec2::new(max_w, avail_rect.height()),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(content_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.set_width(max_w);
+                        ui.set_min_height(avail_rect.height());
                         match &self.current_route {
                             Route::Top(TopTab::Home) => {
                                 self.home.show(ui, &pal, &tr, self.perms, &mut nav_actions);
@@ -432,8 +456,8 @@ impl eframe::App for DiskPulseMobileApp {
                                 self.transfer.show_receive(ui, &pal, &tr, &mut nav_actions);
                             }
                         }
-                    });
-                });
+                    },
+                );
             });
 
         // Toast flotante (Snackbar estilo Alan)

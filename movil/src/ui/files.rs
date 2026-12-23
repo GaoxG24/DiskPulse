@@ -228,7 +228,11 @@ impl FilesState {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(outline_pill_btn(
-                        if self.grid_mode { "≡" } else { "⊞" },
+                        if self.grid_mode {
+                            tr.t("Lista", "List")
+                        } else {
+                            tr.t("Cuadrícula", "Grid")
+                        },
                         pal,
                     ))
                     .clicked()

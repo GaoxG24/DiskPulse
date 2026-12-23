@@ -97,7 +97,8 @@ impl TransferState {
                 ui.add_space(14.0);
                 let card_w = ((ui.available_width() - 12.0) * 0.5).max(150.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.allocate_ui(egui::vec2(card_w, 120.0), |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(card_w);
                         draw_card_box(ui, pal, Some(pal.primary), 14, |ui| {
                             draw_casilla(ui, 42.0, pal.primary, CasillaIcon::Swap);
                             ui.add_space(8.0);
@@ -129,7 +130,8 @@ impl TransferState {
                             }
                         });
                     });
-                    ui.allocate_ui(egui::vec2(card_w, 120.0), |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(card_w);
                         draw_card_box(ui, pal, Some(pal.secondary), 14, |ui| {
                             draw_casilla(ui, 42.0, pal.secondary, CasillaIcon::Download);
                             ui.add_space(8.0);
@@ -199,7 +201,14 @@ impl TransferState {
                         ui.horizontal(|ui| {
                             draw_casilla(ui, 36.0, pal.primary, icon);
                             ui.add_space(8.0);
-                            ui.label(RichText::new(txt).size(12.5).color(pal.text));
+                            let tw = ui.available_width().max(80.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(tw);
+                                ui.add(
+                                    egui::Label::new(RichText::new(txt).size(12.5).color(pal.text))
+                                        .wrap(),
+                                );
+                            });
                         });
                     });
                     ui.add_space(6.0);
@@ -210,15 +219,18 @@ impl TransferState {
     pub fn show_send(&mut self, ui: &mut egui::Ui, pal: &Palette, tr: &Tr, nav: &mut Vec<UiNav>) {
         self.poll();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(outline_pill_btn(format!("← {}", tr.back()), pal)).clicked() {
                     nav.push(UiNav::Back);
                 }
-                ui.label(
-                    RichText::new(tr.t("Enviar archivos", "Send files"))
-                        .font(heading_font(19.0))
-                        .strong()
-                        .color(pal.text),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr.t("Enviar archivos", "Send files"))
+                            .font(heading_font(19.0))
+                            .strong()
+                            .color(pal.text),
+                    )
+                    .wrap(),
                 );
             });
             ui.add_space(10.0);
@@ -284,7 +296,7 @@ impl TransferState {
                             .color(pal.text),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(outline_pill_btn("✕", pal)).clicked() {
+                            if ui.add(outline_pill_btn("X", pal)).clicked() {
                                 remove_idx = Some(idx);
                             }
                         });
@@ -344,18 +356,21 @@ impl TransferState {
     pub fn show_receive(&mut self, ui: &mut egui::Ui, pal: &Palette, tr: &Tr, nav: &mut Vec<UiNav>) {
         self.poll();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add(outline_pill_btn(format!("← {}", tr.back()), pal)).clicked() {
                     if let Some(c) = &self.cancel {
                         c.store(true, Ordering::Relaxed);
                     }
                     nav.push(UiNav::Back);
                 }
-                ui.label(
-                    RichText::new(tr.t("Recibir archivos", "Receive files"))
-                        .font(heading_font(19.0))
-                        .strong()
-                        .color(pal.text),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr.t("Recibir archivos", "Receive files"))
+                            .font(heading_font(19.0))
+                            .strong()
+                            .color(pal.text),
+                    )
+                    .wrap(),
                 );
             });
             ui.add_space(10.0);
