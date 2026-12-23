@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "diskpulse"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "blake3",
  "directories",
