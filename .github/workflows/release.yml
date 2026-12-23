@@ -5,6 +5,8 @@ on:
     tags:
       - "linux-v*"
       - "windows-v*"
+      - "movil-v*"
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -12,7 +14,7 @@ permissions:
 
 jobs:
   build-linux:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'linux-v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'linux-v') || startsWith(github.ref_name, 'v')
     defaults:
       run:
         working-directory: linux
@@ -43,7 +45,7 @@ jobs:
           path: linux/DiskPulse-linux-x86_64.tar.gz
 
   build-windows:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'windows-v')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'windows-v') || startsWith(github.ref_name, 'v')
     defaults:
       run:
         working-directory: windows
@@ -51,6 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Run tests
+        run: cargo test
       - name: Build Windows release executable
         run: cargo build --release
       - name: Build NSIS Installer (.exe)
@@ -68,9 +72,56 @@ jobs:
             windows/packaging/windows/DiskPulse-Setup-x86_64.exe
             windows/DiskPulse-windows-x86_64-portable.zip
 
+  build-movil:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'movil-v') || startsWith(github.ref_name, 'v')
+    defaults:
+      run:
+        working-directory: movil
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Ensure Android NDK & accept SDK licenses
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMGR="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          if [ -z "$(ls -1 "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
+            "$SDKMGR" "ndk;27.2.12479018"
+          fi
+          NDK_DIR="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | sort -V | tail -n 1)"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+      - name: Run Rust mobile core tests
+        run: cargo test
+      - name: Build Android native Rust libraries (.so)
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -p 26 -o app/src/main/jniLibs build --release
+          ls -lh app/src/main/jniLibs/arm64-v8a/libdiskpulse.so app/src/main/jniLibs/armeabi-v7a/libdiskpulse.so
+      - name: Build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          VER="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/DiskPulse-${VER}.apk"
+          ls -lh "dist/DiskPulse-${VER}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskPulse-android
+          path: movil/dist/*.apk
+
   publish-release:
-    if: ${{ !cancelled() && github.ref_type == 'tag' && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success') }}
-    needs: [build-linux, build-windows]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-movil.result == 'success') }}
+    needs: [build-linux, build-windows, build-movil]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
