@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use crate::utils::{FileCategory, is_virtual_system_dir, system_time_to_unix};
+use crate::utils::{FileCategory, system_time_to_unix};
 
 const MAX_TOP_FILES: usize = 500;
 
@@ -238,13 +238,6 @@ fn merge_top_files(
     }
 }
 
-#[cfg(unix)]
-fn device_id(meta: &std::fs::Metadata) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    Some(meta.dev())
-}
-
-#[cfg(not(unix))]
 fn device_id(_meta: &std::fs::Metadata) -> Option<u64> {
     None
 }
@@ -329,9 +322,6 @@ fn scan_subtree(
         }
 
         if ftype.is_dir() {
-            if is_virtual_system_dir(&path) {
-                continue;
-            }
             if stay_on_fs
                 && let (Some(rdev), Some(cdev)) = (root_dev, device_id(&meta))
                 && rdev != cdev

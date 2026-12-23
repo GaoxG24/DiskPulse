@@ -34,6 +34,7 @@ Programa de escritorio con cuatro pestañas:
 - **Limpiador de basura:** temporales del usuario y de Windows, caché de Chrome, Brave, Edge y Firefox, cachés de desarrollo (`pip`, `npm`, `cargo`, `gradle`), shaders de NVIDIA, AMD y DirectX, registros y volcados de error. No incluye la Papelera de reciclaje.
 - **Duplicados:** compara tamaño, huella parcial y huella BLAKE3 completa, y deja conservar el más antiguo o el más reciente.
 - **Carpetas vacías:** las encuentra y las borra.
+- **Memoria:** la barra inferior muestra cuánta RAM usa el programa.
 
 **Instalación:** ejecuta `DiskPulse-Setup-x86_64.exe` (crea accesos directos y desinstalador), o usa la versión portátil `DiskPulse-windows-x86_64-portable.zip` sin instalar.
 
@@ -43,7 +44,6 @@ Comparte las cuatro pestañas de la versión de Windows (**Explorador**, **Limpi
 
 - **Limpiador:** temporales propios en `/tmp` y miniaturas; caché de Chrome, Chromium, Brave, Firefox, Edge, Vivaldi y Opera; cachés de paquetes y desarrollo (`yay`, `paru`, `pip`, `npm`, `pnpm`, `yarn`, `cargo`, `gradle`, Go); shaders de NVIDIA y Mesa; registros; y la papelera del usuario.
 - **Unidades:** oculta los montajes internos del sistema para mostrar solo los útiles.
-- **Memoria:** muestra cuánta RAM está usando el programa.
 
 **Instalación:**
 

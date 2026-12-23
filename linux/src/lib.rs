@@ -8,10 +8,8 @@ pub mod utils;
 
 use app::DiskPulseApp;
 
-#[cfg(not(target_os = "android"))]
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
-#[cfg(not(target_os = "android"))]
 pub fn run_desktop() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("DiskPulse — Disk Analyzer & Cleaner")
@@ -32,19 +30,4 @@ pub fn run_desktop() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(DiskPulseApp::new(cc)))),
     )
-}
-
-#[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    let app_handle = app.clone();
-    let options = eframe::NativeOptions {
-        android_app: Some(app),
-        ..Default::default()
-    };
-    let _ = eframe::run_native(
-        "DiskPulse",
-        options,
-        Box::new(move |cc| Ok(Box::new(DiskPulseApp::new_android(cc, app_handle)))),
-    );
 }

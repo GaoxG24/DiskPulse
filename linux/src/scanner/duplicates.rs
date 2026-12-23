@@ -89,15 +89,9 @@ fn full_hash(path: &Path, cancel: &AtomicBool) -> Option<[u8; 32]> {
     Some(*hasher.finalize().as_bytes())
 }
 
-#[cfg(unix)]
 fn dev_id(meta: &std::fs::Metadata) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     Some(meta.dev())
-}
-
-#[cfg(not(unix))]
-fn dev_id(_meta: &std::fs::Metadata) -> Option<u64> {
-    None
 }
 
 pub fn run_duplicate_scan(

@@ -86,27 +86,14 @@ pub fn format_unix_date(secs: i64) -> String {
 
 /// Reads current process resident RAM in bytes cheaply without keeping a `sysinfo::System` around.
 pub fn current_process_ram_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-            let mut parts = statm.split_whitespace();
-            let _total_pages = parts.next()?;
-            let rss_pages: u64 = parts.next()?.parse().ok()?;
-            return Some(rss_pages * 4096);
-        }
-        None
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
-        let pid = Pid::from_u32(std::process::id());
-        let mut sys = System::new_with_specifics(
-            RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().with_memory()),
-        )
-        .ok()?;
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), false);
-        sys.process(pid).map(|p| p.memory())
-    }
+    use sysinfo::{Pid, ProcessRefreshKind, RefreshKind, System};
+    let pid = Pid::from_u32(std::process::id());
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().with_memory()),
+    )
+    .ok()?;
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), false);
+    sys.process(pid).map(|p| p.memory())
 }
 
 /// High-level file category for Glary-style breakdown bars and icons.
@@ -179,31 +166,9 @@ impl FileCategory {
     }
 }
 
-/// Checks whether a filename or path looks like a common Linux virtual filesystem mount.
-pub fn is_virtual_system_dir(path: &Path) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let s = path.to_string_lossy();
-        matches!(
-            s.as_ref(),
-            "/proc" | "/sys" | "/dev" | "/run" | "/snap"
-        ) || s.starts_with("/proc/")
-            || s.starts_with("/sys/")
-            || s.starts_with("/dev/")
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        false
-    }
-}
-
 /// Checks whether a directory is a protected OS, app-data, or credential location
 /// that automated cleaners/duplicate/empty scanners must never touch.
 pub fn is_protected_dir(path: &Path) -> bool {
-    if is_virtual_system_dir(path) {
-        return true;
-    }
     let s = path.to_string_lossy();
     let lower = s.to_ascii_lowercase();
 
@@ -226,48 +191,12 @@ pub fn is_protected_dir(path: &Path) -> bool {
         return true;
     }
 
-    #[cfg(target_os = "android")]
+    if lower.contains(r":\windows")
+        || lower.contains(r":\program files")
+        || lower.contains(r":\programdata")
+        || lower.contains(r"\appdata")
     {
-        if lower == "/storage/emulated/0/android"
-            || lower.starts_with("/storage/emulated/0/android/")
-            || lower.contains("/android/data")
-            || lower.contains("/android/obb")
-            || lower.contains("/android/media")
-        {
-            return true;
-        }
+        return true;
     }
-
-    #[cfg(target_os = "linux")]
-    {
-        if matches!(
-            s.as_ref(),
-            "/boot" | "/usr" | "/etc" | "/var" | "/opt" | "/bin" | "/sbin" | "/lib" | "/lib64"
-        ) || s.starts_with("/usr/")
-            || s.starts_with("/etc/")
-            || s.starts_with("/var/")
-            || s.starts_with("/boot/")
-            || s.starts_with("/opt/")
-            || lower.contains("/.config")
-            || lower.contains("/.local/share")
-            || lower.contains("/.mozilla")
-            || lower.contains("/.thunderbird")
-        {
-            return true;
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        if lower.contains(r":\windows")
-            || lower.contains(r":\program files")
-            || lower.contains(r":\programdata")
-            || lower.contains(r"\appdata")
-        {
-            return true;
-        }
-    }
-
-    let _ = lower;
     false
 }
