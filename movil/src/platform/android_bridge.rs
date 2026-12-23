@@ -3,11 +3,14 @@ mod imp {
     use std::path::PathBuf;
     use std::sync::OnceLock;
 
-    use jni::objects::{Global, JClass, JObject, JString, LoaderContext};
+    use jni::objects::{Global, JByteArray, JClass, JObject, JString, LoaderContext};
     use jni::{Env, JValue, JavaVM, jni_sig, jni_str};
     use winit::platform::android::activity::AndroidApp;
 
-    use crate::models::{Category, InstalledAppInfo, PermissionsState, StorageStats, VolumeInfo};
+    use crate::core::rutas::Rutas;
+    use crate::models::{
+        Arch, Category, InstalledAppInfo, PermissionsState, StorageStats, VolumeInfo,
+    };
 
     static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
     static BRIDGE_VM: OnceLock<JavaVM> = OnceLock::new();
@@ -115,6 +118,26 @@ mod imp {
     pub fn resume_counter() -> i32 {
         with_bridge(|env, cls| {
             env.call_static_method(cls, jni_str!("getResumeCounter"), jni_sig!(() -> jint), &[])?
+                .i()
+        })
+        .unwrap_or(0)
+    }
+
+    pub fn set_can_go_back(v: bool) {
+        let _ = with_bridge(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni_str!("setCanGoBack"),
+                jni_sig!((value: jboolean) -> void),
+                &[JValue::Bool(v)],
+            )?;
+            Ok(())
+        });
+    }
+
+    pub fn back_counter() -> i32 {
+        with_bridge(|env, cls| {
+            env.call_static_method(cls, jni_str!("getBackCounter"), jni_sig!(() -> jint), &[])?
                 .i()
         })
         .unwrap_or(0)
@@ -248,8 +271,101 @@ mod imp {
                 launchable: cols[9] == "1",
             });
         }
-        out.sort_by(|a, b| b.total_bytes().cmp(&a.total_bytes()));
+        out.sort_by(|a, b| {
+            b.total_bytes()
+                .cmp(&a.total_bytes())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         Ok(out)
+    }
+
+    pub fn query_mediastore_files(rutas: &Rutas) -> Vec<Arch> {
+        let raw = call_str("queryIndexedFiles").unwrap_or_default();
+        let mut out = Vec::new();
+        for line in raw.lines() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() < 3 {
+                continue;
+            }
+            let p = PathBuf::from(cols[0]);
+            if rutas.is_forbidden(&p) {
+                continue;
+            }
+            let size = cols[1].parse::<u64>().unwrap_or(0);
+            let mtime = cols[2].parse::<u64>().unwrap_or(0);
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if name.is_empty() || name.starts_with('.') {
+                continue;
+            }
+            out.push(Arch::new(p, name, size, mtime, false));
+        }
+        out.sort_by(|a, b| b.size.cmp(&a.size));
+        out
+    }
+
+    pub fn load_app_icon_rgba(pkg: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let bytes = with_bridge(|env, cls| {
+            let jpkg = env.new_string(pkg)?;
+            let obj = env
+                .call_static_method(
+                    cls,
+                    jni_str!("getAppIconPng"),
+                    jni_sig!((pkg: java.lang.String) -> jbyte[]),
+                    &[JValue::Object(jpkg.as_ref())],
+                )?
+                .l()?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            let arr = JByteArray::cast_local(env, obj)?;
+            let vec = env.convert_byte_array(&arr)?;
+            Ok(Some(vec))
+        })??;
+        let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        Some((img.width(), img.height(), img.into_raw()))
+    }
+
+    pub fn load_media_thumb_rgba(path: &std::path::Path, is_video: bool, max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let p_str = path.to_string_lossy();
+        let bytes = with_bridge(|env, cls| {
+            let jpath = env.new_string(p_str.as_ref())?;
+            let obj = env
+                .call_static_method(
+                    cls,
+                    jni_str!("getMediaThumbPng"),
+                    jni_sig!((path: java.lang.String, isVideo: jboolean, maxDim: jint) -> jbyte[]),
+                    &[
+                        JValue::Object(jpath.as_ref()),
+                        JValue::Bool(is_video),
+                        JValue::Int(max_dim as i32),
+                    ],
+                )?
+                .l()?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            let arr = JByteArray::cast_local(env, obj)?;
+            let vec = env.convert_byte_array(&arr)?;
+            Ok(Some(vec))
+        })??;
+        let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        Some((img.width(), img.height(), img.into_raw()))
+    }
+
+    pub fn launch_pick_files_for_shred() {
+        call_void("launchPickFilesForShred");
+    }
+
+    pub fn take_picked_shred_paths() -> Vec<PathBuf> {
+        call_str("takePickedShredPaths")
+            .unwrap_or_default()
+            .lines()
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect()
     }
 
     pub fn launch_clear_app_cache() -> bool {
@@ -318,6 +434,8 @@ mod desktop_fallback {
     };
 
     pub fn resume_counter() -> i32 { 1 }
+    pub fn set_can_go_back(_v: bool) {}
+    pub fn back_counter() -> i32 { 0 }
     pub fn set_system_bar_appearance(_dark_bg: bool) {}
     pub fn system_bar_insets_dp() -> (f32, f32, f32, f32) { (0.0, 0.0, 0.0, 0.0) }
 
@@ -418,24 +536,31 @@ mod desktop_fallback {
         let mut docs = 0u64;
         let mut dl = 0u64;
         let dl_dir = downloads_dir();
-        for e in jwalk::WalkDir::new(&root).skip_hidden(true).max_depth(4).into_iter().flatten() {
-            if !e.file_type().is_file() {
-                continue;
-            }
-            let sz = e.metadata().map(|m| m.len()).unwrap_or(0);
-            let name = e.file_name().to_string_lossy();
-            let p = e.path();
-            if p.starts_with(&dl_dir) {
-                dl = dl.saturating_add(sz);
-            }
-            match FileKind::from_name(&name, false) {
-                FileKind::Image => img = img.saturating_add(sz),
-                FileKind::Video => vid = vid.saturating_add(sz),
-                FileKind::Audio => aud = aud.saturating_add(sz),
-                FileKind::Doc => docs = docs.saturating_add(sz),
-                _ => {}
-            }
-        }
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        crate::core::walk_tree(
+            &root,
+            &cancel,
+            |dir, depth| {
+                depth <= 4
+                    && !dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with('.'))
+            },
+            |p, name, meta| {
+                let sz = meta.len();
+                if p.starts_with(&dl_dir) {
+                    dl = dl.saturating_add(sz);
+                }
+                match FileKind::from_name(name, false) {
+                    FileKind::Image => img = img.saturating_add(sz),
+                    FileKind::Video => vid = vid.saturating_add(sz),
+                    FileKind::Audio => aud = aud.saturating_add(sz),
+                    FileKind::Doc => docs = docs.saturating_add(sz),
+                    _ => {}
+                }
+            },
+        );
         vec![
             (Category::Images, Some(img)),
             (Category::Videos, Some(vid)),
@@ -466,6 +591,11 @@ mod desktop_fallback {
     pub fn launch_clear_app_cache() -> bool { false }
     pub fn open_app_info(_pkg: &str) {}
     pub fn uninstall_app(_pkg: &str) {}
+    pub fn query_mediastore_files(_rutas: &crate::core::rutas::Rutas) -> Vec<crate::models::Arch> { Vec::new() }
+    pub fn load_app_icon_rgba(_pkg: &str) -> Option<(u32, u32, Vec<u8>)> { None }
+    pub fn load_media_thumb_rgba(_path: &std::path::Path, _is_video: bool, _max_dim: u32) -> Option<(u32, u32, Vec<u8>)> { None }
+    pub fn launch_pick_files_for_shred() {}
+    pub fn take_picked_shred_paths() -> Vec<PathBuf> { Vec::new() }
 
     pub fn open_file(path: &std::path::Path) -> bool {
         opener::open(path).is_ok()

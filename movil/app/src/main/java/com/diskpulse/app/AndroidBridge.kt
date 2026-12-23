@@ -13,13 +13,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Process
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Size
 import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -28,21 +34,44 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.diskpulse.app.datos.avisos.TareaEspacio
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Puente sin UI entre el motor Rust (`egui`) y las APIs del SDK Android (permisos, MediaStore, apps, FileProvider).
  */
 object AndroidBridge {
+    const val REQ_PICK_SHRED = 1006
+
     private var actRef: WeakReference<Activity>? = null
     @Volatile
     private var appCtx: Context? = null
     private val resumeSeq = AtomicInteger(1)
+    private val backSeq = AtomicInteger(0)
+    private val canGoBack = AtomicBoolean(false)
+    private val pickedShredPaths = mutableListOf<String>()
+
+    @JvmStatic
+    fun setCanGoBack(value: Boolean) {
+        canGoBack.set(value)
+    }
+
+    @JvmStatic
+    fun consumeBackInApp(): Boolean = canGoBack.get()
+
+    @JvmStatic
+    fun requestBackNav() {
+        backSeq.incrementAndGet()
+    }
+
+    @JvmStatic
+    fun getBackCounter(): Int = backSeq.get()
 
     @JvmStatic
     fun attachActivity(activity: Activity) {
@@ -428,6 +457,163 @@ object AndroidBridge {
             }
         }
         return sb.toString()
+    }
+
+    @JvmStatic
+    fun queryIndexedFiles(): String {
+        val c = ctx() ?: return ""
+        val sb = StringBuilder()
+        val uri = MediaStore.Files.getContentUri("external")
+        val cols = arrayOf(
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+        )
+        runCatching {
+            c.contentResolver.query(
+                uri,
+                cols,
+                "${MediaStore.MediaColumns.SIZE} > 0",
+                null,
+                "${MediaStore.MediaColumns.SIZE} DESC",
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    val path = cur.getString(0) ?: continue
+                    val size = cur.getLong(1)
+                    val mtime = cur.getLong(2) * 1000L
+                    sb.append(path.replace('\t', ' ').replace('\n', ' '))
+                        .append('\t')
+                        .append(size)
+                        .append('\t')
+                        .append(mtime)
+                        .append('\n')
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    @JvmStatic
+    fun getAppIconPng(pkg: String): ByteArray? {
+        val c = ctx() ?: return null
+        return runCatching {
+            val drawable = c.packageManager.getApplicationIcon(pkg)
+            val sz = 72
+            val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, sz, sz)
+            drawable.draw(canvas)
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
+    }
+
+    @JvmStatic
+    @Suppress("DEPRECATION")
+    fun getMediaThumbPng(path: String, isVideo: Boolean, maxDim: Int): ByteArray? {
+        val file = File(path)
+        if (!file.exists()) return null
+        val dim = maxDim.coerceIn(64, 512)
+        return runCatching {
+            val bmp: Bitmap? = if (isVideo) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ThumbnailUtils.createVideoThumbnail(file, Size(dim, dim), null)
+                } else {
+                    ThumbnailUtils.createVideoThumbnail(path, MediaStore.Video.Thumbnails.MINI_KIND)
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ThumbnailUtils.createImageThumbnail(file, Size(dim, dim), null)
+                } else {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(path, opts)
+                    var sample = 1
+                    while ((opts.outWidth / sample) > dim * 2 && (opts.outHeight / sample) > dim * 2) {
+                        sample *= 2
+                    }
+                    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                }
+            }
+            if (bmp == null) return null
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 88, out)
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
+    }
+
+    @JvmStatic
+    fun launchPickFilesForShred() {
+        val act = actRef?.get() ?: return
+        act.runOnUiThread {
+            runCatching {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                act.startActivityForResult(intent, REQ_PICK_SHRED)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun handlePickedShredResult(c: Context, data: Intent?) {
+        if (data == null) return
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            data.data?.let { uris.add(it) }
+        }
+        val resolved = mutableListOf<String>()
+        for (uri in uris) {
+            resolveDocumentPath(c, uri)?.let { resolved.add(it) }
+        }
+        if (resolved.isNotEmpty()) {
+            synchronized(pickedShredPaths) {
+                pickedShredPaths.addAll(resolved)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun takePickedShredPaths(): String {
+        synchronized(pickedShredPaths) {
+            if (pickedShredPaths.isEmpty()) return ""
+            val joined = pickedShredPaths.joinToString("\n")
+            pickedShredPaths.clear()
+            return joined
+        }
+    }
+
+    private fun resolveDocumentPath(c: Context, uri: Uri): String? {
+        if (uri.scheme == "file") return uri.path
+        runCatching {
+            if (DocumentsContract.isDocumentUri(c, uri)) {
+                val docId = DocumentsContract.getDocumentId(uri)
+                if (uri.authority == "com.android.externalstorage.documents") {
+                    val parts = docId.split(":")
+                    if (parts.size >= 2 && parts[0].equals("primary", ignoreCase = true)) {
+                        return "${Environment.getExternalStorageDirectory().absolutePath}/${parts[1]}"
+                    }
+                }
+            }
+        }
+        runCatching {
+            c.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { cur ->
+                if (cur.moveToFirst()) {
+                    val p = cur.getString(0)
+                    if (!p.isNullOrBlank()) return p
+                }
+            }
+        }
+        return null
     }
 
     @JvmStatic

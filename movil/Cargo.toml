@@ -1,6 +1,6 @@
 [package]
 name = "diskpulse"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 authors = [
     "GaoxG24 <195970767+GaoxG24@users.noreply.github.com>",
@@ -21,7 +21,6 @@ path = "src/main.rs"
 
 [dependencies]
 egui = "0.38.0"
-jwalk = "0.9.0"
 rayon = "1.12.0"
 sha2 = "0.10.9"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -1,6 +1,7 @@
 pub mod cleaner;
 pub mod files;
 pub mod home;
+pub mod preview;
 pub mod settings;
 pub mod splash;
 pub mod tools;
@@ -205,9 +206,10 @@ mod layout_tests {
                 home.show(ui, pal, tr, perms, nav);
             });
 
+            let mut cache = preview::AsyncImageCache::default();
             let mut cleaner = cleaner::CleanerState::default();
             run_screen(w, h, "Cleaner", &mut errs, |ui, pal, tr, nav| {
-                cleaner.show(ui, pal, tr, perms, &rutas, &trash, nav);
+                cleaner.show(ui, pal, tr, perms, &rutas, &trash, &mut cache, nav);
             });
 
             let mut files = files::FilesState::new(PathBuf::from("/tmp"));
@@ -219,11 +221,11 @@ mod layout_tests {
                 false,
             )];
             run_screen(w, h, "Files(list)", &mut errs, |ui, pal, tr, nav| {
-                files.show(ui, pal, tr, &rutas, &trash, &[], nav);
+                files.show(ui, pal, tr, &rutas, &trash, &[], &mut cache, nav);
             });
             files.grid_mode = true;
             run_screen(w, h, "Files(grid)", &mut errs, |ui, pal, tr, nav| {
-                files.show(ui, pal, tr, &rutas, &trash, &[], nav);
+                files.show(ui, pal, tr, &rutas, &trash, &[], &mut cache, nav);
             });
 
             let mut xfer = transfer::TransferState::default();
@@ -247,6 +249,10 @@ mod layout_tests {
             );
             tools.large_items = vec![long_item.clone()];
             tools.rec_items = vec![long_item.clone()];
+            tools.wa_groups = vec![crate::models::WaGroup {
+                kind: crate::models::WaType::Photos,
+                files: vec![long_item.clone()],
+            }];
             tools.dup_groups = vec![crate::models::DuplicateGroup {
                 hash: "deadbeef".into(),
                 file_size: 450_000_000,
@@ -255,41 +261,55 @@ mod layout_tests {
             tools.dup_sel.insert(PathBuf::from(
                 "/storage/emulated/0/Download/Archivo_Super_Largo_Video_2026_Final_v2_FullHD.mp4",
             ));
-            tools.apps = vec![InstalledAppInfo {
-                pkg: "com.example.test".into(),
-                name: "Aplicación de Prueba Muy Larga".into(),
-                app_bytes: 120_000_000,
-                data_bytes: 45_000_000,
-                cache_bytes: 18_000_000,
-                ext_cache_bytes: None,
-                is_system: false,
-                launchable: true,
-                first_install_ms: 1_700_000_000_000,
-                last_used_ms: 1_740_000_000_000,
-            }];
+            tools.apps = vec![
+                InstalledAppInfo {
+                    pkg: "com.example.big".into(),
+                    name: "Aplicación de Prueba Muy Larga".into(),
+                    app_bytes: 1_200_000_000,
+                    data_bytes: 450_000_000,
+                    cache_bytes: 18_000_000,
+                    ext_cache_bytes: None,
+                    is_system: false,
+                    launchable: true,
+                    first_install_ms: 1_700_000_000_000,
+                    last_used_ms: 1_740_000_000_000,
+                },
+                InstalledAppInfo {
+                    pkg: "com.example.small".into(),
+                    name: "Mini App".into(),
+                    app_bytes: 45_000_000,
+                    data_bytes: 12_000_000,
+                    cache_bytes: 4_000_000,
+                    ext_cache_bytes: None,
+                    is_system: false,
+                    launchable: true,
+                    first_install_ms: 1_700_000_000_000,
+                    last_used_ms: 1_740_000_000_000,
+                },
+            ];
             run_screen(w, h, "LargeFiles", &mut errs, |ui, pal, tr, nav| {
-                tools.show_large(ui, pal, tr, &rutas, &trash, nav);
+                tools.show_large(ui, pal, tr, perms, &rutas, &trash, &mut cache, nav);
             });
             run_screen(w, h, "Duplicates", &mut errs, |ui, pal, tr, nav| {
-                tools.show_duplicates(ui, pal, tr, &rutas, &trash, nav);
+                tools.show_duplicates(ui, pal, tr, perms, &rutas, &trash, &mut cache, nav);
             });
             run_screen(w, h, "SimilarPhotos", &mut errs, |ui, pal, tr, nav| {
-                tools.show_similar(ui, pal, tr, &rutas, &trash, nav);
+                tools.show_similar(ui, pal, tr, &rutas, &trash, &mut cache, nav);
             });
             run_screen(w, h, "Whatsapp", &mut errs, |ui, pal, tr, nav| {
-                tools.show_whatsapp(ui, pal, tr, &rutas, &trash, nav);
+                tools.show_whatsapp(ui, pal, tr, perms, &rutas, &trash, &mut cache, nav);
             });
             run_screen(w, h, "Apps", &mut errs, |ui, pal, tr, nav| {
-                tools.show_apps(ui, pal, tr, nav);
+                tools.show_apps(ui, pal, tr, &mut cache, nav);
             });
             run_screen(w, h, "Trash", &mut errs, |ui, pal, tr, nav| {
                 tools.show_trash(ui, pal, tr, &rutas, &trash, nav);
             });
             run_screen(w, h, "Recover", &mut errs, |ui, pal, tr, nav| {
-                tools.show_recover(ui, pal, tr, &rutas, nav);
+                tools.show_recover(ui, pal, tr, &rutas, &mut cache, nav);
             });
             run_screen(w, h, "Shredder", &mut errs, |ui, pal, tr, nav| {
-                tools.show_shredder(ui, pal, tr, &rutas, nav);
+                tools.show_shredder(ui, pal, tr, &rutas, &mut cache, nav);
             });
             run_screen(w, h, "Settings", &mut errs, |ui, pal, tr, nav| {
                 settings::show_settings(ui, pal, tr, &mut prefs, perms, nav);

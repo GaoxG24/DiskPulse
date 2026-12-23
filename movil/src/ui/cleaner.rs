@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use egui::RichText;
@@ -10,12 +11,13 @@ use crate::core::rutas::Rutas;
 use crate::core::scanner::{CleanScanOutcome, scan_clean_and_duplicates};
 use crate::core::trash::TrashStore;
 use crate::i18n::Tr;
-use crate::models::{CleanCat, CleanGroup, CleanSafety, PermissionsState};
+use crate::models::{Arch, CleanCat, CleanGroup, CleanSafety, DuplicateGroup, PermissionsState};
 use crate::platform::android_bridge;
 use crate::theme::{
     CasillaIcon, Palette, draw_archivador, draw_badge, draw_card_box, draw_casilla,
     draw_tarjeta_hero, heading_font, outline_pill_btn, pill_btn,
 };
+use crate::ui::preview::{AsyncImageCache, PreviewAction, draw_item_thumb, show_preview_modal};
 use crate::ui::{Route, UiNav};
 
 pub struct CleanerState {
@@ -24,8 +26,10 @@ pub struct CleanerState {
     pub groups: Vec<CleanGroup>,
     pub selected: HashSet<PathBuf>,
     pub expanded: HashSet<usize>,
-    pub scan_msg: String,
     pub outcome: Option<CleanScanOutcome>,
+    pub preview_item: Option<Arch>,
+    cancel: Arc<AtomicBool>,
+    phase_code: Arc<AtomicU8>,
     rx: Option<Receiver<CleanScanOutcome>>,
 }
 
@@ -37,39 +41,58 @@ impl Default for CleanerState {
             groups: Vec::new(),
             selected: HashSet::new(),
             expanded: HashSet::new(),
-            scan_msg: String::new(),
             outcome: None,
+            preview_item: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            phase_code: Arc::new(AtomicU8::new(0)),
             rx: None,
         }
     }
 }
 
 impl CleanerState {
-    pub fn start_scan(&mut self, ctx: &egui::Context, rutas: Rutas) {
-        if self.scanning {
-            return;
+    pub fn has_modal_open(&self) -> bool {
+        self.preview_item.is_some()
+    }
+
+    pub fn close_top_modal(&mut self) -> bool {
+        if self.preview_item.take().is_some() {
+            return true;
         }
+        false
+    }
+
+    pub fn start_scan(&mut self, ctx: &egui::Context, rutas: Rutas) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let phase = Arc::new(AtomicU8::new(0));
+        self.cancel = cancel.clone();
+        self.phase_code = phase.clone();
         self.scanning = true;
-        self.scan_msg = "Buscando archivos innecesarios".to_string();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         let dl_dir = android_bridge::downloads_dir();
         let ctx_c = ctx.clone();
         std::thread::spawn(move || {
-            let cancel = AtomicBool::new(false);
-            let res = scan_clean_and_duplicates(&rutas, &dl_dir, &cancel, |_, _| {});
+            let res = scan_clean_and_duplicates(&rutas, &dl_dir, &cancel, |p, _| {
+                phase.store(if p >= 0.5 { 1 } else { 0 }, Ordering::Relaxed);
+            });
             let _ = tx.send(res);
             ctx_c.request_repaint();
         });
     }
 
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self) -> Option<Vec<DuplicateGroup>> {
         if let Some(rx) = &self.rx
             && let Ok(res) = rx.try_recv()
         {
             self.scanning = false;
-            self.scanned = true;
+            let was_cancelled = self.cancel.load(Ordering::Relaxed);
             self.rx = None;
+            if was_cancelled {
+                return None;
+            }
+            self.scanned = true;
             self.selected.clear();
             for g in &res.groups {
                 if g.safety == CleanSafety::Safe {
@@ -79,10 +102,14 @@ impl CleanerState {
                 }
             }
             self.groups = res.groups.clone();
+            let dups = res.duplicates.clone();
             self.outcome = Some(res);
+            return Some(dups);
         }
+        None
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -91,9 +118,10 @@ impl CleanerState {
         perms: PermissionsState,
         rutas: &Rutas,
         trash: &TrashStore,
+        cache: &mut AsyncImageCache,
         nav: &mut Vec<UiNav>,
     ) {
-        self.poll();
+        let _ = self.poll();
 
         egui::ScrollArea::vertical()
             .auto_shrink([false; 2])
@@ -189,9 +217,18 @@ impl CleanerState {
                     }
                     ui.add_space(12.0);
                     if self.scanning {
-                        ui.horizontal(|ui| {
+                        let phase_txt = if self.phase_code.load(Ordering::Relaxed) == 0 {
+                            tr.t("Buscando archivos innecesarios…", "Scanning unnecessary files…")
+                        } else {
+                            tr.t("Buscando copias duplicadas…", "Checking duplicate files…")
+                        };
+                        ui.horizontal_wrapped(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new(tr.analyzing()).color(pal.primary));
+                            ui.label(RichText::new(phase_txt).color(pal.primary));
+                            if ui.add(outline_pill_btn(tr.cancel(), pal)).clicked() {
+                                self.cancel.store(true, Ordering::Relaxed);
+                                self.scanning = false;
+                            }
                         });
                     } else if !self.scanned {
                         if ui
@@ -230,14 +267,18 @@ impl CleanerState {
                                     ))
                                     .clicked()
                             {
-                                let mut removed = 0usize;
+                                let mut removed_paths = HashSet::new();
                                 for p in &self.selected {
                                     if trash.send_to_trash(p, rutas).is_ok() {
-                                        removed += 1;
+                                        removed_paths.insert(p.clone());
                                     }
                                 }
+                                let removed = removed_paths.len();
+                                for g in &mut self.groups {
+                                    g.items.retain(|it| !removed_paths.contains(&it.path));
+                                }
+                                self.groups.retain(|g| !g.items.is_empty());
                                 self.selected.clear();
-                                self.start_scan(ui.ctx(), rutas.clone());
                                 nav.push(UiNav::RefreshStorage);
                                 nav.push(UiNav::Toast(format!("{removed} elemento(s) limpiados")));
                             }
@@ -306,17 +347,22 @@ impl CleanerState {
                     ui.horizontal(|ui| {
                         draw_casilla(ui, 42.0, pal.primary, CasillaIcon::Clean);
                         ui.add_space(8.0);
+                        let tw = ui.available_width().max(120.0);
                         ui.vertical(|ui| {
+                            ui.set_width(tw);
                             ui.label(
                                 RichText::new(tr.app_cache())
                                     .font(heading_font(14.5))
                                     .strong()
                                     .color(pal.text),
                             );
-                            ui.label(
-                                RichText::new(tr.app_cache_sub())
-                                    .size(12.0)
-                                    .color(pal.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr.app_cache_sub())
+                                        .size(12.0)
+                                        .color(pal.text_muted),
+                                )
+                                .wrap(),
                             );
                             ui.add_space(6.0);
                             if ui
@@ -420,7 +466,7 @@ impl CleanerState {
 
                             if self.expanded.contains(&idx) {
                                 ui.add_space(6.0);
-                                for item in g.items.iter().take(40) {
+                                for item in g.items.iter().take(250) {
                                     let mut checked = self.selected.contains(&item.path);
                                     ui.horizontal(|ui| {
                                         if ui.checkbox(&mut checked, "").changed() {
@@ -430,19 +476,33 @@ impl CleanerState {
                                                 self.selected.remove(&item.path);
                                             }
                                         }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!(
-                                                    "{} ({})",
-                                                    item.name,
-                                                    format_bytes(item.size)
-                                                ))
-                                                .size(12.0)
-                                                .color(pal.text),
-                                            )
-                                            .truncate(),
-                                        );
+                                        if draw_item_thumb(ui, cache, pal, item, 36.0).clicked() {
+                                            self.preview_item = Some(item.clone());
+                                        }
+                                        let tw = ui.available_width().max(80.0);
+                                        ui.vertical(|ui| {
+                                            ui.set_width(tw);
+                                            let r1 = ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&item.name)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(pal.text),
+                                                )
+                                                .truncate()
+                                                .sense(egui::Sense::click()),
+                                            );
+                                            if r1.clicked() {
+                                                self.preview_item = Some(item.clone());
+                                            }
+                                            ui.label(
+                                                RichText::new(format_bytes(item.size))
+                                                    .size(11.0)
+                                                    .color(pal.text_muted),
+                                            );
+                                        });
                                     });
+                                    ui.add_space(3.0);
                                 }
                             }
                         });
@@ -549,5 +609,20 @@ impl CleanerState {
                 }
                 ui.add_space(16.0);
             });
+
+        if let Some(prev) = self.preview_item.clone() {
+            let is_sel = self.selected.contains(&prev.path);
+            match show_preview_modal(ui.ctx(), cache, pal, tr, &prev, Some(is_sel)) {
+                PreviewAction::ToggleSelect => {
+                    if is_sel {
+                        self.selected.remove(&prev.path);
+                    } else {
+                        self.selected.insert(prev.path);
+                    }
+                }
+                PreviewAction::Close => self.preview_item = None,
+                PreviewAction::None => {}
+            }
+        }
     }
 }

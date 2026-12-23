@@ -12,6 +12,7 @@ use crate::theme::{
 use crate::ui::cleaner::CleanerState;
 use crate::ui::files::FilesState;
 use crate::ui::home::HomeState;
+use crate::ui::preview::AsyncImageCache;
 use crate::ui::settings::{show_permissions, show_settings};
 use crate::ui::splash::SplashState;
 use crate::ui::tools::ToolsState;
@@ -22,6 +23,7 @@ pub struct DiskPulseMobileApp {
     prefs: AppPrefs,
     perms: PermissionsState,
     last_resume_seq: i32,
+    last_back_seq: i32,
     rutas: Rutas,
     trash: TrashStore,
 
@@ -34,6 +36,7 @@ pub struct DiskPulseMobileApp {
     cleaner: CleanerState,
     tools: ToolsState,
     transfer: TransferState,
+    img_cache: AsyncImageCache,
 
     toast: Option<(String, f64)>,
     fonts_installed: bool,
@@ -61,26 +64,28 @@ impl DiskPulseMobileApp {
         let mut home = HomeState::default();
         home.refresh(&cc.egui_ctx);
 
-        let initial_route = if !prefs.intro_done || !perms.all_files {
-            Route::Permissions
+        let (initial_route, back_stack) = if !prefs.intro_done || !perms.all_files {
+            (Route::Permissions, vec![Route::Top(TopTab::Home)])
         } else {
-            Route::Top(TopTab::Home)
+            (Route::Top(TopTab::Home), Vec::new())
         };
 
         Self {
             prefs,
             perms,
             last_resume_seq: android_bridge::resume_counter(),
+            last_back_seq: android_bridge::back_counter(),
             rutas,
             trash,
             splash: SplashState::default(),
             current_route: initial_route,
-            back_stack: vec![Route::Top(TopTab::Home)],
+            back_stack,
             home,
             files: FilesState::new(root),
             cleaner: CleanerState::default(),
             tools: ToolsState::default(),
             transfer: TransferState::default(),
+            img_cache: AsyncImageCache::default(),
             toast: None,
             fonts_installed: true,
             last_applied_dark: Some(dark),
@@ -134,25 +139,65 @@ impl DiskPulseMobileApp {
         match &route {
             Route::Top(TopTab::Files) => self.files.reload(),
             Route::LargeFiles(kind) => {
+                if kind.is_some() {
+                    self.tools.large_min_mb = 0;
+                }
                 self.tools.large_filter = *kind;
-                self.tools.trigger_large(ctx, self.rutas.clone());
+                self.tools.ensure_large(ctx, self.rutas.clone(), self.perms);
             }
-            Route::Duplicates => self.tools.trigger_duplicates(ctx, self.rutas.clone()),
-            Route::SimilarPhotos => self.tools.trigger_similar(ctx, self.rutas.clone()),
-            Route::Whatsapp => self.tools.trigger_whatsapp(ctx, self.rutas.clone()),
-            Route::Apps => self.tools.trigger_apps(ctx),
+            Route::Duplicates => {
+                self.tools.ensure_duplicates(ctx, self.rutas.clone(), self.perms);
+            }
+            Route::SimilarPhotos => self.tools.ensure_similar(ctx, self.rutas.clone()),
+            Route::Whatsapp => self.tools.ensure_whatsapp(ctx, self.rutas.clone()),
+            Route::Apps => self.tools.ensure_apps(ctx),
             Route::Trash => self.tools.reload_trash(&self.trash, &self.rutas),
-            Route::Recover => self.tools.trigger_recover(ctx, self.rutas.clone()),
+            Route::Recover => self.tools.ensure_recover(ctx, self.rutas.clone()),
             _ => {}
         }
         self.current_route = route;
     }
 
     fn go_back(&mut self) {
+        if self.tools.close_top_modal() {
+            return;
+        }
+        if matches!(self.current_route, Route::Top(TopTab::Files)) {
+            if self.files.close_top_modal() || self.files.go_up(&self.rutas) {
+                return;
+            }
+        }
+        if matches!(self.current_route, Route::Top(TopTab::Clean))
+            && self.cleaner.close_top_modal()
+        {
+            return;
+        }
         if let Some(prev) = self.back_stack.pop() {
             self.current_route = prev;
         } else {
             self.current_route = Route::Top(TopTab::Home);
+        }
+    }
+
+    fn can_handle_back(&self) -> bool {
+        self.tools.has_modal_open()
+            || self.cleaner.has_modal_open()
+            || (matches!(self.current_route, Route::Top(TopTab::Files))
+                && (self.files.has_modal_open() || self.files.can_go_up(&self.rutas)))
+            || !self.back_stack.is_empty()
+            || self.current_route != Route::Top(TopTab::Home)
+    }
+
+    fn refresh_active_route(&mut self, ctx: &egui::Context) {
+        match self.current_route {
+            Route::Top(TopTab::Files) => self.files.reload(),
+            Route::Apps => self.tools.trigger_apps(ctx),
+            Route::LargeFiles(_) => self.tools.trigger_large(ctx, self.rutas.clone(), self.perms),
+            Route::Duplicates => self.tools.trigger_duplicates(ctx, self.rutas.clone(), self.perms),
+            Route::SimilarPhotos => self.tools.trigger_similar(ctx, self.rutas.clone()),
+            Route::Whatsapp => self.tools.trigger_whatsapp(ctx, self.rutas.clone()),
+            Route::Recover => self.tools.trigger_recover(ctx, self.rutas.clone()),
+            _ => {}
         }
     }
 }
@@ -165,11 +210,42 @@ impl eframe::App for DiskPulseMobileApp {
             self.fonts_installed = true;
         }
 
+        self.img_cache.poll(&ctx);
+
         let seq = android_bridge::resume_counter();
         if seq != self.last_resume_seq {
+            let old_perms = self.perms;
             self.last_resume_seq = seq;
             self.refresh_volumes_and_perms(&ctx);
+            let picked = android_bridge::take_picked_shred_paths();
+            if !picked.is_empty() {
+                let n = self.tools.add_shred_paths(picked, &self.rutas);
+                if n > 0 {
+                    let now = ctx.input(|i| i.time);
+                    self.toast = Some((format!("{n} archivo(s) añadidos"), now + 2.5));
+                }
+            }
+            if (!old_perms.all_files && self.perms.all_files)
+                || (!old_perms.media && self.perms.media)
+                || (!old_perms.usage && self.perms.usage)
+            {
+                self.refresh_active_route(&ctx);
+            }
         }
+
+        if let Some(dups) = self.cleaner.poll() {
+            self.tools.set_duplicates_from_clean(dups);
+        }
+
+        let bseq = android_bridge::back_counter();
+        let hw_back = ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack)
+        });
+        if bseq != self.last_back_seq || (hw_back && self.can_handle_back()) {
+            self.last_back_seq = bseq;
+            self.go_back();
+        }
+        android_bridge::set_can_go_back(self.splash.finished && self.can_handle_back());
 
         let dark = is_dark_resolved(self.prefs.theme, &ctx);
         let pal = Palette::from_dark(dark);
@@ -341,6 +417,7 @@ impl eframe::App for DiskPulseMobileApp {
                                     &self.rutas,
                                     &self.trash,
                                     &self.home.volumes,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -352,6 +429,7 @@ impl eframe::App for DiskPulseMobileApp {
                                     self.perms,
                                     &self.rutas,
                                     &self.trash,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -373,8 +451,10 @@ impl eframe::App for DiskPulseMobileApp {
                                     ui,
                                     &pal,
                                     &tr,
+                                    self.perms,
                                     &self.rutas,
                                     &self.trash,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -383,8 +463,10 @@ impl eframe::App for DiskPulseMobileApp {
                                     ui,
                                     &pal,
                                     &tr,
+                                    self.perms,
                                     &self.rutas,
                                     &self.trash,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -395,6 +477,7 @@ impl eframe::App for DiskPulseMobileApp {
                                     &tr,
                                     &self.rutas,
                                     &self.trash,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -403,13 +486,21 @@ impl eframe::App for DiskPulseMobileApp {
                                     ui,
                                     &pal,
                                     &tr,
+                                    self.perms,
                                     &self.rutas,
                                     &self.trash,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
                             Route::Apps => {
-                                self.tools.show_apps(ui, &pal, &tr, &mut nav_actions);
+                                self.tools.show_apps(
+                                    ui,
+                                    &pal,
+                                    &tr,
+                                    &mut self.img_cache,
+                                    &mut nav_actions,
+                                );
                             }
                             Route::Trash => {
                                 self.tools.show_trash(
@@ -427,6 +518,7 @@ impl eframe::App for DiskPulseMobileApp {
                                     &pal,
                                     &tr,
                                     &self.rutas,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }
@@ -436,6 +528,7 @@ impl eframe::App for DiskPulseMobileApp {
                                     &pal,
                                     &tr,
                                     &self.rutas,
+                                    &mut self.img_cache,
                                     &mut nav_actions,
                                 );
                             }

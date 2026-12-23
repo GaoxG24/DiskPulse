@@ -47,8 +47,21 @@ class MainActivity : NativeActivity() {
     }
 
     @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (AndroidBridge.consumeBackInApp()) {
+            AndroidBridge.requestBackNav()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == AndroidBridge.REQ_PICK_SHRED && resultCode == RESULT_OK) {
+            AndroidBridge.handlePickedShredResult(this, data)
+        }
         AndroidBridge.bumpResumeCounter()
     }
 }

@@ -2,14 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use image::GenericImageView;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use crate::core::dir_size;
+use crate::core::{dir_size, walk_tree};
 use crate::core::rutas::Rutas;
 use crate::models::{
     Arch, CleanCat, CleanGroup, CleanSafety, DuplicateGroup, FileKind, SimilarGroup, WaGroup,
@@ -36,39 +36,53 @@ pub fn scan_large_files(
     kind_filter: Option<FileKind>,
     min_bytes: u64,
 ) -> Vec<Arch> {
+    let cancel = AtomicBool::new(false);
+    let count = AtomicU64::new(0);
+    scan_large_files_with_progress(rutas, kind_filter, min_bytes, &cancel, &count)
+}
+
+pub fn scan_large_files_with_progress(
+    rutas: &Rutas,
+    kind_filter: Option<FileKind>,
+    min_bytes: u64,
+    cancel: &AtomicBool,
+    scanned_count: &AtomicU64,
+) -> Vec<Arch> {
     let mut out = Vec::new();
     for root in &rutas.roots {
-        let rutas_c = rutas.clone();
-        for entry in jwalk::WalkDir::new(root)
-            .skip_hidden(true)
-            .process_read_dir(move |_, _, _, children| {
-                children.retain(|res| {
-                    if let Ok(d) = res {
-                        let p = d.path();
-                        return !rutas_c.is_forbidden(&p);
-                    }
-                    true
-                });
-            })
-            .into_iter()
-            .flatten()
-        {
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            let size = meta.len();
-            if size < min_bytes {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            let arch = Arch::new(entry.path(), name, size, mtime_ms(&meta), false);
-            if kind_filter.is_none_or(|k| arch.kind == k) {
-                out.push(arch);
-            }
+        if cancel.load(Ordering::Relaxed) {
+            break;
         }
+        walk_tree(
+            root,
+            cancel,
+            |dir, depth| {
+                if depth > 0 {
+                    let hidden = dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with('.'));
+                    if hidden {
+                        return false;
+                    }
+                }
+                !rutas.is_forbidden(dir)
+            },
+            |p, name, meta| {
+                scanned_count.fetch_add(1, Ordering::Relaxed);
+                if name.starts_with('.') {
+                    return;
+                }
+                let size = meta.len();
+                if size < min_bytes {
+                    return;
+                }
+                let arch = Arch::new(p.to_path_buf(), name.to_string(), size, mtime_ms(meta), false);
+                if kind_filter.is_none_or(|k| arch.kind == k) {
+                    out.push(arch);
+                }
+            },
+        );
     }
     out.sort_by(|a, b| b.size.cmp(&a.size));
     out
@@ -119,7 +133,7 @@ where
     downloads.sort_by(|a, b| b.size.cmp(&a.size));
 
     step_cb(0.60, "Buscando archivos duplicados");
-    let duplicates = find_duplicates(&all_files, 1, cancel);
+    let duplicates = find_duplicates(&all_files, 1024, cancel);
 
     let dup_items: Vec<Arch> = duplicates
         .iter()
@@ -265,35 +279,61 @@ pub fn find_duplicates(
         .filter(|(_, v)| v.len() > 1)
         .collect();
 
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().ok();
     let mut partial_buckets: HashMap<(u64, [u8; 32]), Vec<Arch>> = HashMap::new();
     for (sz, grp) in size_groups {
         if cancel.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        let hashed: Vec<Option<(Arch, [u8; 32])>> = grp
-            .into_par_iter()
-            .map(|f| partial_hash(&f.path, sz).map(|h| (f, h)))
-            .collect();
+        let hashed: Vec<Option<(Arch, [u8; 32])>> = if let Some(p) = &pool {
+            p.install(|| {
+                grp.into_par_iter()
+                    .filter(|_| !cancel.load(Ordering::Relaxed))
+                    .map(|f| partial_hash(&f.path, sz).map(|h| (f, h)))
+                    .collect()
+            })
+        } else {
+            grp.into_iter()
+                .filter(|_| !cancel.load(Ordering::Relaxed))
+                .map(|f| partial_hash(&f.path, sz).map(|h| (f, h)))
+                .collect()
+        };
         for item in hashed.into_iter().flatten() {
             partial_buckets.entry((sz, item.1)).or_default().push(item.0);
         }
     }
 
-    let partial_groups: Vec<(u64, Vec<Arch>)> = partial_buckets
-        .into_iter()
-        .filter(|(_, v)| v.len() > 1)
-        .map(|((sz, _), v)| (sz, v))
-        .collect();
-
     let mut full_buckets: HashMap<(u64, String), Vec<Arch>> = HashMap::new();
-    for (sz, grp) in partial_groups {
+    let mut large_groups: Vec<(u64, Vec<Arch>)> = Vec::new();
+    for ((sz, p_hash), v) in partial_buckets {
+        if v.len() > 1 {
+            if sz <= 16_384 {
+                // `partial_hash` already read all bytes of files <= 16 KB.
+                let hex: String = p_hash.iter().map(|b| format!("{b:02x}")).collect();
+                full_buckets.insert((sz, hex), v);
+            } else {
+                large_groups.push((sz, v));
+            }
+        }
+    }
+
+    for (sz, grp) in large_groups {
         if cancel.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        let hashed: Vec<Option<(Arch, String)>> = grp
-            .into_par_iter()
-            .map(|f| full_sha256(&f.path).map(|h| (f, h)))
-            .collect();
+        let hashed: Vec<Option<(Arch, String)>> = if let Some(p) = &pool {
+            p.install(|| {
+                grp.into_par_iter()
+                    .filter(|_| !cancel.load(Ordering::Relaxed))
+                    .map(|f| full_sha256(&f.path, cancel).map(|h| (f, h)))
+                    .collect()
+            })
+        } else {
+            grp.into_iter()
+                .filter(|_| !cancel.load(Ordering::Relaxed))
+                .map(|f| full_sha256(&f.path, cancel).map(|h| (f, h)))
+                .collect()
+        };
         for item in hashed.into_iter().flatten() {
             full_buckets.entry((sz, item.1)).or_default().push(item.0);
         }
@@ -329,11 +369,14 @@ fn partial_hash(path: &Path, size: u64) -> Option<[u8; 32]> {
     Some(hasher.finalize().into())
 }
 
-fn full_sha256(path: &Path) -> Option<String> {
+fn full_sha256(path: &Path, cancel: &AtomicBool) -> Option<String> {
     let mut f = File::open(path).ok()?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 65_536];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         let n = f.read(&mut buf).ok()?;
         if n == 0 {
             break;
@@ -345,6 +388,11 @@ fn full_sha256(path: &Path) -> Option<String> {
 }
 
 pub fn scan_whatsapp(rutas: &Rutas) -> Vec<WaGroup> {
+    let cancel = AtomicBool::new(false);
+    scan_whatsapp_cancellable(rutas, &cancel)
+}
+
+pub fn scan_whatsapp_cancellable(rutas: &Rutas, cancel: &AtomicBool) -> Vec<WaGroup> {
     let bases = [
         "Android/media/com.whatsapp/WhatsApp/Media",
         "Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
@@ -354,38 +402,39 @@ pub fn scan_whatsapp(rutas: &Rutas) -> Vec<WaGroup> {
     let mut map: HashMap<WaType, Vec<Arch>> = HashMap::new();
     for root in &rutas.roots {
         for base in bases {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
             let dir = root.join(base);
             if !dir.is_dir() {
                 continue;
             }
-            for entry in jwalk::WalkDir::new(&dir).skip_hidden(false).into_iter().flatten() {
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let p = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name == ".nomedia" {
-                    continue;
-                }
-                let Ok(rel) = p.strip_prefix(&dir) else {
-                    continue;
-                };
-                let parts: Vec<String> = rel
-                    .parent()
-                    .map(|par| {
-                        par.components()
-                            .map(|c| c.as_os_str().to_string_lossy().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Some(wa_t) = classify_wa(&parts)
-                    && let Ok(meta) = entry.metadata()
-                {
-                    map.entry(wa_t)
-                        .or_default()
-                        .push(Arch::new(p, name, meta.len(), mtime_ms(&meta), false));
-                }
-            }
+            walk_tree(
+                &dir,
+                cancel,
+                |_, _| true,
+                |p, name, meta| {
+                    if name == ".nomedia" {
+                        return;
+                    }
+                    let Ok(rel) = p.strip_prefix(&dir) else {
+                        return;
+                    };
+                    let parts: Vec<String> = rel
+                        .parent()
+                        .map(|par| {
+                            par.components()
+                                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(wa_t) = classify_wa(&parts) {
+                        map.entry(wa_t)
+                            .or_default()
+                            .push(Arch::new(p.to_path_buf(), name.to_string(), meta.len(), mtime_ms(meta), false));
+                    }
+                },
+            );
         }
     }
     let mut groups: Vec<WaGroup> = map
@@ -432,26 +481,51 @@ struct PhotoFp {
 }
 
 pub fn scan_similar_photos(rutas: &Rutas, cancel: &AtomicBool) -> Vec<SimilarGroup> {
-    let photos: Vec<Arch> = scan_large_files(rutas, Some(FileKind::Image), 20 * 1024)
-        .into_iter()
-        .filter(|a| {
-            let low = a.name.to_ascii_lowercase();
-            !low.ends_with(".svg")
-                && !low.ends_with(".gif")
-                && !a.path.to_string_lossy().contains("Sticker")
-        })
-        .collect();
+    let dummy_count = AtomicU64::new(0);
+    let photos: Vec<Arch> = scan_large_files_with_progress(
+        rutas,
+        Some(FileKind::Image),
+        20 * 1024,
+        cancel,
+        &dummy_count,
+    )
+    .into_iter()
+    .filter(|a| {
+        let low = a.name.to_ascii_lowercase();
+        !low.ends_with(".svg")
+            && !low.ends_with(".gif")
+            && !a.path.to_string_lossy().contains("Sticker")
+    })
+    .collect();
 
-    let fps: Vec<(Arch, PhotoFp)> = photos
-        .into_par_iter()
-        .filter_map(|a| {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            photo_fingerprint(&a.path).map(|fp| (a, fp))
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().ok();
+    let fps: Vec<(Arch, PhotoFp)> = if let Some(p) = &pool {
+        p.install(|| {
+            photos
+                .into_par_iter()
+                .filter_map(|a| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    photo_fingerprint(&a.path).map(|fp| (a, fp))
+                })
+                .collect()
         })
-        .collect();
+    } else {
+        photos
+            .into_iter()
+            .filter_map(|a| {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                photo_fingerprint(&a.path).map(|fp| (a, fp))
+            })
+            .collect()
+    };
 
+    if cancel.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
     group_similar_fps(fps, 10)
 }
 
@@ -542,6 +616,15 @@ fn tone_diff(a: &PhotoFp, b: &PhotoFp) -> i32 {
 
 /// Busca archivos recuperables en `.trash*`, `.trashed-*`, `.thumbnails` y fragmentos Huawei `.hndgp`.
 pub fn scan_recoverable(rutas: &Rutas, kind_filter: Option<FileKind>) -> Vec<Arch> {
+    let cancel = AtomicBool::new(false);
+    scan_recoverable_cancellable(rutas, kind_filter, &cancel)
+}
+
+pub fn scan_recoverable_cancellable(
+    rutas: &Rutas,
+    kind_filter: Option<FileKind>,
+    cancel: &AtomicBool,
+) -> Vec<Arch> {
     let trash_names: HashSet<&str> = [
         ".trash",
         ".trashbin",
@@ -575,54 +658,42 @@ pub fn scan_recoverable(rutas: &Rutas, kind_filter: Option<FileKind>) -> Vec<Arc
 
     let mut out = Vec::new();
     for root in &rutas.roots {
-        let rutas_c = rutas.clone();
-        for entry in jwalk::WalkDir::new(root)
-            .skip_hidden(false)
-            .process_read_dir(move |_, _, _, children| {
-                children.retain(|r| {
-                    r.as_ref()
-                        .map(|d| !rutas_c.is_forbidden(&d.path()))
-                        .unwrap_or(true)
-                });
-            })
-            .into_iter()
-            .flatten()
-        {
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            let p = entry.path();
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            let name = entry.file_name().to_string_lossy().to_string();
-            let rel = p.strip_prefix(root).unwrap_or(&p);
-            let dirs: Vec<String> = rel
-                .parent()
-                .map(|par| {
-                    par.components()
-                        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
-                        .collect()
-                })
-                .unwrap_or_default();
-
-            let is_trashed_prefix = is_android_trashed_name(&name).is_some();
-            let in_trash_dir = dirs
-                .iter()
-                .any(|d| trash_names.contains(d.as_str()) || d.starts_with(".trash-"));
-            let in_thumbs = meta.len() >= 1024 && dirs.iter().any(|d| d == ".thumbnails");
-
-            if is_trashed_prefix || in_trash_dir || in_thumbs {
-                let rec_name = recover_display_name(&p, &name);
-                let arch = Arch::new(p, rec_name, meta.len(), mtime_ms(&meta), false);
-                if in_thumbs && arch.kind != FileKind::Image {
-                    continue;
-                }
-                if kind_filter.is_none_or(|k| arch.kind == k) {
-                    out.push(arch);
-                }
-            }
+        if cancel.load(Ordering::Relaxed) {
+            break;
         }
+        walk_tree(
+            root,
+            cancel,
+            |d, _| !rutas.is_forbidden(d),
+            |p, name, meta| {
+                let rel = p.strip_prefix(root).unwrap_or(p);
+                let dirs: Vec<String> = rel
+                    .parent()
+                    .map(|par| {
+                        par.components()
+                            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let is_trashed_prefix = is_android_trashed_name(name).is_some();
+                let in_trash_dir = dirs
+                    .iter()
+                    .any(|d| trash_names.contains(d.as_str()) || d.starts_with(".trash-"));
+                let in_thumbs = meta.len() >= 1024 && dirs.iter().any(|d| d == ".thumbnails");
+
+                if is_trashed_prefix || in_trash_dir || in_thumbs {
+                    let rec_name = recover_display_name(p, name);
+                    let arch = Arch::new(p.to_path_buf(), rec_name, meta.len(), mtime_ms(meta), false);
+                    if in_thumbs && arch.kind != FileKind::Image {
+                        return;
+                    }
+                    if kind_filter.is_none_or(|k| arch.kind == k) {
+                        out.push(arch);
+                    }
+                }
+            },
+        );
     }
     out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
     out

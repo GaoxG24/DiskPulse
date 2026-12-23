@@ -97,27 +97,38 @@ fn write_zip(sources: &[PathBuf], dest: &Path, password: Option<&str>) -> Result
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "item".to_string());
         if src.is_dir() {
-            for entry in jwalk::WalkDir::new(src).skip_hidden(false).into_iter().flatten() {
-                let p = entry.path();
-                let rel = p.strip_prefix(src).unwrap_or(&p);
+            let mut stack: Vec<PathBuf> = vec![src.clone()];
+            while let Some(cur) = stack.pop() {
+                let rel = cur.strip_prefix(src).unwrap_or(&cur);
                 let rel_str = rel.to_string_lossy().replace('\\', "/");
                 let zip_name = if rel_str.is_empty() {
                     root_name.clone()
                 } else {
                     format!("{root_name}/{rel_str}")
                 };
-                if entry.file_type().is_dir() {
+                let Ok(meta) = fs::symlink_metadata(&cur) else {
+                    continue;
+                };
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                if meta.is_dir() {
                     let opts = SimpleFileOptions::default();
                     zw.add_directory(format!("{zip_name}/"), opts)
                         .map_err(|e| e.to_string())?;
-                } else if entry.file_type().is_file() {
+                    if let Ok(rd) = fs::read_dir(&cur) {
+                        for entry in rd.flatten() {
+                            stack.push(entry.path());
+                        }
+                    }
+                } else if meta.is_file() {
                     let mut opts = SimpleFileOptions::default()
                         .compression_method(CompressionMethod::Deflated);
                     if let Some(pass) = pw {
                         opts = opts.with_aes_encryption(AesMode::Aes256, pass);
                     }
                     zw.start_file(zip_name, opts).map_err(|e| e.to_string())?;
-                    let mut f = File::open(&p).map_err(|e| e.to_string())?;
+                    let mut f = File::open(&cur).map_err(|e| e.to_string())?;
                     io::copy(&mut f, &mut zw).map_err(|e| e.to_string())?;
                 }
             }
