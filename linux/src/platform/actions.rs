@@ -2,15 +2,7 @@ use std::path::{Path, PathBuf};
 
 /// Moves a file or directory to the system Trash (desktop only).
 pub fn move_to_trash(path: &Path) -> Result<(), String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        trash::delete(path).map_err(|e| format!("No se pudo mover a papelera: {e}"))
-    }
-    #[cfg(target_os = "android")]
-    {
-        let _ = path;
-        Err("La papelera del sistema no está disponible en Android; usa Eliminar.".to_string())
-    }
+    trash::delete(path).map_err(|e| format!("No se pudo mover a papelera: {e}"))
 }
 
 /// Permanently deletes a file or directory tree.
@@ -161,45 +153,22 @@ pub fn move_item(src: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
 
 /// Opens the containing folder (or the folder itself) in the OS file explorer.
 pub fn open_location(path: &Path) -> Result<(), String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        let target = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        opener::open(target).map_err(|e| format!("{e}"))
-    }
-    #[cfg(target_os = "android")]
-    {
-        let _ = path;
-        Err("Abrir en gestor externo no está soportado en Android.".to_string())
-    }
+    let target = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    opener::open(target).map_err(|e| format!("{e}"))
 }
 
 /// Opens a file or folder with the system's default application.
 pub fn open_item(path: &Path) -> Result<(), String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        opener::open(path).map_err(|e| format!("{e}"))
-    }
-    #[cfg(target_os = "android")]
-    {
-        let _ = path;
-        Err("Abrir archivos externos no está soportado en Android.".to_string())
-    }
+    opener::open(path).map_err(|e| format!("{e}"))
 }
 
 /// Picks a directory using the native OS dialog (desktop).
 pub fn pick_folder() -> Option<PathBuf> {
-    #[cfg(not(target_os = "android"))]
-    {
-        rfd::FileDialog::new().pick_folder()
-    }
-    #[cfg(target_os = "android")]
-    {
-        None
-    }
+    rfd::FileDialog::new().pick_folder()
 }
 
 #[cfg(test)]

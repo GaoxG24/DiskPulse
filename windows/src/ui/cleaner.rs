@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use egui::{CornerRadius, Margin, RichText, Stroke};
 
 use crate::i18n::{Lang, Tr};
-use crate::platform::{actions, android_perm};
+use crate::platform::actions;
 use crate::scanner::cleaner::{JunkProgress, JunkScanResult, SafetyLevel, run_junk_scan};
 use crate::theme::{Palette, draw_pill, solid_button};
 use crate::ui::AppCommand;
@@ -136,11 +136,7 @@ impl CleanerState {
                         ))
                         .clicked()
                     {
-                        if cfg!(target_os = "android") && !android_perm::has_all_files_access() {
-                            cmds.push(AppCommand::RequestAndroidStoragePerm);
-                        } else {
-                            self.start_scan(ui.ctx());
-                        }
+                        self.start_scan(ui.ctx());
                     }
 
                     if let Some(res) = &self.result {
@@ -420,7 +416,7 @@ impl CleanerState {
         let avail = ui.available_width().max(220.0);
         let show_date = avail >= 520.0;
         let date_w = if show_date { 110.0 } else { 0.0 };
-        let open_w = if cfg!(target_os = "android") { 0.0 } else { 52.0 };
+        let open_w = 52.0;
         let path_w = (avail - 26.0 - 78.0 - date_w - open_w - 28.0).max(90.0);
 
         let count = cat.items.len();
@@ -465,8 +461,7 @@ impl CleanerState {
                                         ),
                                     );
                                 }
-                                if !cfg!(target_os = "android")
-                                    && ui.small_button(tr.open()).clicked()
+                                if ui.small_button(tr.open()).clicked()
                                     && let Err(e) = actions::open_location(&item.path)
                                 {
                                     cmds.push(AppCommand::SetStatus(e));

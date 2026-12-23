@@ -1,0 +1,31 @@
+name: Prueba de compilacion (temporal)
+on:
+  push:
+    branches: [prueba-compilacion]
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        so: [linux, windows]
+        version: [nueva, actual]
+    name: ${{ matrix.so }} ${{ matrix.version }}
+    runs-on: ${{ matrix.so == 'linux' && 'ubuntu-latest' || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'actual' && 'main' || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.so == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Probar
+        shell: bash
+        working-directory: ${{ matrix.so }}
+        run: |
+          code=0; out=$(cargo test --message-format=short 2>&1) || code=$?
+          res=$(printf '%s\n' "$out" | grep -E '^(error|warning)|: (error|warning)|test result|panicked|failed' | head -50 || true)
+          res=${res//'%'/'%25'}; res=${res//$'\r'/}; res=${res//$'\n'/'%0A'}
+          echo "::notice::$res"
+          exit $code

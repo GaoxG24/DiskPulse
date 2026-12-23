@@ -19,6 +19,5 @@ pub enum AppCommand {
         to_trash: bool,
         description: String,
     },
-    RequestAndroidStoragePerm,
     SetStatus(String),
 }

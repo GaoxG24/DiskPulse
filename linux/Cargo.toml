@@ -12,7 +12,6 @@ categories = ["filesystem", "gui"]
 
 [lib]
 name = "diskpulse"
-crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "diskpulse"
@@ -25,8 +24,6 @@ blake3 = "1.8.9"
 rayon = "1.12.0"
 sysinfo = { version = "0.40.5", default-features = false, features = ["disk", "system"] }
 directories = "6.0.0"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = { version = "0.38.0", default-features = false, features = [
     "glow",
     "default_fonts",
@@ -35,21 +32,8 @@ eframe = { version = "0.38.0", default-features = false, features = [
     "clipboard",
 ] }
 trash = "5.4.0"
-rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 opener = "0.9.0"
-
-[target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.38.0", default-features = false, features = [
-    "glow",
-    "default_fonts",
-    "android-native-activity",
-] }
-winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
-libc = "0.2"
-jni = "0.22.4"
-
-[target.'cfg(windows)'.build-dependencies]
-winres = "0.1.12"
 
 [profile.release]
 opt-level = 3
