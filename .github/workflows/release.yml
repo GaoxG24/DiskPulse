@@ -94,17 +94,22 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           SDKMGR="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          if [ -z "$(ls -1 "$ANDROID_HOME/ndk" 2>/dev/null)" ]; then
-            "$SDKMGR" "ndk;27.2.12479018"
+          NDK_DIR="${ANDROID_NDK:-}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -1d "$ANDROID_HOME"/ndk/27.* 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
-          NDK_DIR="$ANDROID_HOME/ndk/$(ls -1 "$ANDROID_HOME/ndk" | sort -V | tail -n 1)"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            "$SDKMGR" "ndk;27.3.13750724"
+            NDK_DIR="$ANDROID_HOME/ndk/27.3.13750724"
+          fi
+          echo "Using NDK: $NDK_DIR"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
       - name: Run Rust mobile core tests
         run: cargo test
       - name: Build Android native Rust libraries (.so)
         run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -p 26 -o app/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 -o app/src/main/jniLibs build --release
           ls -lh app/src/main/jniLibs/arm64-v8a/libdiskpulse.so app/src/main/jniLibs/armeabi-v7a/libdiskpulse.so
       - name: Build Release APK
         run: |
