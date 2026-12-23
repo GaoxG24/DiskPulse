@@ -8,7 +8,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
 use crate::scanner::duplicates::{DuplicateProgress, DuplicateScanResult, run_duplicate_scan};
-use crate::theme::{Palette, draw_pill, outline_button, solid_button};
+use crate::theme::{CasillaIcon, Palette, draw_casilla, draw_pill, draw_tarjeta_hero, heading_font, outline_button, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
 
@@ -162,12 +162,35 @@ impl DuplicatesState {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+        draw_tarjeta_hero(ui, palette, 14, |ui| {
+            ui.horizontal(|ui| {
+                draw_casilla(ui, 42.0, palette.accent_bright, CasillaIcon::Duplicates);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(tr.tab_duplicates())
+                            .font(heading_font(18.0))
+                            .strong()
+                            .color(palette.text),
+                    );
+                    ui.label(
+                        RichText::new(match tr.lang {
+                            Lang::Es => "Compara archivos en 3 fases (tamaño, hash parcial y BLAKE3 completo)",
+                            Lang::En => "Finds identical files in 3 stages (size, partial hash, full BLAKE3)",
+                        })
+                        .size(12.5)
+                        .color(palette.text_muted),
+                    );
+                });
+            });
+        });
+        ui.add_space(6.0);
+
         // Config toolbar
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(10, 8))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let path_w = (ui.available_width() - 320.0).clamp(150.0, 420.0);
@@ -248,7 +271,7 @@ impl DuplicatesState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -286,8 +309,8 @@ impl DuplicatesState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(10, 6))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -414,7 +437,7 @@ impl DuplicatesState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {

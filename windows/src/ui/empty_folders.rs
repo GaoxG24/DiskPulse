@@ -8,7 +8,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
 use crate::scanner::empty::{EmptyScanResult, run_empty_scan};
-use crate::theme::{Palette, outline_button, solid_button};
+use crate::theme::{CasillaIcon, Palette, draw_casilla, draw_tarjeta_hero, heading_font, outline_button, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_count, format_duration};
 
@@ -91,11 +91,34 @@ impl EmptyFoldersState {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+        draw_tarjeta_hero(ui, palette, 14, |ui| {
+            ui.horizontal(|ui| {
+                draw_casilla(ui, 42.0, palette.warning, CasillaIcon::Trash);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(tr.tab_empty())
+                            .font(heading_font(18.0))
+                            .strong()
+                            .color(palette.text),
+                    );
+                    ui.label(
+                        RichText::new(match tr.lang {
+                            Lang::Es => "Detecta y limpia directorios completamente vacíos de forma segura",
+                            Lang::En => "Safely find and remove completely empty directories",
+                        })
+                        .size(12.5)
+                        .color(palette.text_muted),
+                    );
+                });
+            });
+        });
+        ui.add_space(6.0);
+
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(10, 8))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let path_w = (ui.available_width() - 280.0).clamp(150.0, 460.0);
@@ -235,8 +258,8 @@ impl EmptyFoldersState {
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::same(8))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 if res.folders.is_empty() {
                     ui.label(
