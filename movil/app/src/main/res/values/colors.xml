@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Fondo del splash del sistema; coincide con el de la bienvenida para que no haya parpadeo. -->
-    <color name="splash_fondo">#FFF7FBFF</color>
-</resources>
