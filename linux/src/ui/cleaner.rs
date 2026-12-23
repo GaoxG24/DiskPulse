@@ -8,7 +8,7 @@ use egui::{CornerRadius, Margin, RichText, Stroke};
 use crate::i18n::{Lang, Tr};
 use crate::platform::actions;
 use crate::scanner::cleaner::{JunkProgress, JunkScanResult, SafetyLevel, run_junk_scan};
-use crate::theme::{Palette, draw_pill, solid_button};
+use crate::theme::{CasillaIcon, Palette, draw_casilla, draw_pill, draw_tarjeta_hero, heading_font, solid_button};
 use crate::ui::AppCommand;
 use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
 
@@ -100,12 +100,35 @@ impl CleanerState {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+        draw_tarjeta_hero(ui, palette, 14, |ui| {
+            ui.horizontal(|ui| {
+                draw_casilla(ui, 42.0, palette.success, CasillaIcon::Clean);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(tr.tab_cleaner())
+                            .font(heading_font(18.0))
+                            .strong()
+                            .color(palette.text),
+                    );
+                    ui.label(
+                        RichText::new(match tr.lang {
+                            Lang::Es => "Temporales, cachés de navegadores, miniaturas y registros seguros",
+                            Lang::En => "Temp files, browser caches, thumbnails and safe system logs",
+                        })
+                        .size(12.5)
+                        .color(palette.text_muted),
+                    );
+                });
+            });
+        });
+        ui.add_space(6.0);
+
         // Top toolbar (strictly wrapped so it never clips)
         egui::Frame::new()
             .fill(palette.surface)
             .stroke(Stroke::new(1.0, palette.border))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(10, 8))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if self.scanning {
@@ -202,7 +225,7 @@ impl CleanerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(24))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -229,7 +252,7 @@ impl CleanerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_max_height(210.0);
@@ -239,7 +262,7 @@ impl CleanerState {
             egui::Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
                     self.show_items_pane(ui, tr, palette, cmds);

@@ -11,8 +11,9 @@ use crate::platform::actions;
 use crate::platform::drives::{DriveInfo, QuickPlace};
 use crate::scanner::disk::{DiskScanProgress, DiskScanResult, run_disk_scan};
 use crate::theme::{
-    Palette, draw_bar, draw_card, draw_drive_icon, draw_file_icon, draw_folder_icon, draw_pill,
-    outline_button, solid_button, usage_color,
+    CasillaIcon, Palette, draw_anillo, draw_bar, draw_card, draw_casilla, draw_file_icon,
+    draw_folder_icon, draw_pill, draw_tarjeta_hero, heading_font, outline_button, solid_button,
+    usage_color,
 };
 use crate::ui::AppCommand;
 use crate::utils::{
@@ -864,10 +865,163 @@ impl ExplorerState {
             .show(ui, |ui| {
                 let avail_w = (ui.available_width() - 8.0).max(240.0);
 
+                // Hero Alan Pino card: Multi-volume ring summary + Quick Actions
+                let mut seen_vols: Vec<(u64, u64)> = Vec::new();
+                let mut phys_drives: Vec<&DriveInfo> = Vec::new();
+                for d in drives {
+                    if !d.is_cloud_or_virtual && d.total_bytes > 0 {
+                        let key = (d.total_bytes, d.available_bytes);
+                        if !seen_vols.contains(&key) {
+                            seen_vols.push(key);
+                            phys_drives.push(d);
+                        }
+                    }
+                }
+                let total_cap: u64 = phys_drives.iter().map(|d| d.total_bytes).sum();
+                let total_free: u64 = phys_drives.iter().map(|d| d.available_bytes).sum();
+                let total_used = total_cap.saturating_sub(total_free);
+                let used_pct = if total_cap > 0 {
+                    ((total_used as f64 / total_cap as f64) * 100.0).round() as u32
+                } else {
+                    0
+                };
+                let anim_t = ui.input(|i| (i.time as f32 * 1.4).clamp(0.0, 1.0));
+                if anim_t < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let ease = 1.0 - (1.0 - anim_t).powi(3);
+                let palette_seg = [
+                    palette.accent_bright,
+                    palette.success,
+                    palette.warning,
+                    egui::Color32::from_rgb(0xB3, 0x88, 0xFF),
+                ];
+                let mut segments: Vec<(f32, egui::Color32)> = Vec::new();
+                if total_cap > 0 {
+                    if phys_drives.len() > 1 {
+                        for (i, d) in phys_drives.iter().take(4).enumerate() {
+                            let used = d.total_bytes.saturating_sub(d.available_bytes);
+                            let frac = used as f32 / total_cap as f32;
+                            segments.push((frac, palette_seg[i % palette_seg.len()]));
+                        }
+                    } else {
+                        let frac = total_used as f32 / total_cap as f32;
+                        segments.push((frac, usage_color(frac, palette)));
+                    }
+                }
+                let pct_txt = format!("{used_pct}%");
+                let free_sub = match tr.lang {
+                    Lang::Es => format!("Libre: {}", format_bytes(total_free)),
+                    Lang::En => format!("Free: {}", format_bytes(total_free)),
+                };
+
+                draw_tarjeta_hero(ui, palette, 16, |ui| {
+                    let mut hero_body = |ui: &mut egui::Ui| {
+                        ui.label(
+                            RichText::new(match tr.lang {
+                                Lang::Es => "Almacenamiento del equipo",
+                                Lang::En => "System Storage",
+                            })
+                            .font(heading_font(19.0))
+                            .strong()
+                            .color(palette.text),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} {} · {} {}",
+                                format_bytes(total_used),
+                                match tr.lang {
+                                    Lang::Es => "usados de",
+                                    Lang::En => "used of",
+                                },
+                                format_bytes(total_cap),
+                                format_bytes(total_free),
+                                match tr.lang {
+                                    Lang::Es => "disponibles",
+                                    Lang::En => "free",
+                                },
+                            ))
+                            .size(13.0)
+                            .color(palette.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, d) in phys_drives.iter().take(4).enumerate() {
+                                let c = if phys_drives.len() > 1 {
+                                    palette_seg[i % palette_seg.len()]
+                                } else {
+                                    usage_color(d.used_fraction(), palette)
+                                };
+                                draw_pill(
+                                    ui,
+                                    &format!("{} ({}%)", d.mount_point.display(), (d.used_fraction() * 100.0).round() as u32),
+                                    palette.surface,
+                                    c,
+                                );
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add(solid_button(
+                                    RichText::new(tr.tab_cleaner())
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                    palette.success,
+                                ))
+                                .clicked()
+                            {
+                                cmds.push(AppCommand::SwitchToCleanerAndScan);
+                            }
+                            if ui.add(outline_button(tr.tab_duplicates())).clicked() {
+                                cmds.push(AppCommand::SwitchToDuplicatesAndScan(
+                                    crate::platform::drives::default_home_dir(),
+                                ));
+                            }
+                        });
+                    };
+
+                    if avail_w >= 540.0 {
+                        ui.horizontal(|ui| {
+                            draw_anillo(
+                                ui,
+                                &segments,
+                                124.0,
+                                14.0,
+                                ease,
+                                palette,
+                                &pct_txt,
+                                &free_sub,
+                            );
+                            ui.add_space(12.0);
+                            ui.vertical(|ui| {
+                                hero_body(ui);
+                            });
+                        });
+                    } else {
+                        ui.vertical_centered(|ui| {
+                            draw_anillo(
+                                ui,
+                                &segments,
+                                118.0,
+                                13.0,
+                                ease,
+                                palette,
+                                &pct_txt,
+                                &free_sub,
+                            );
+                        });
+                        ui.add_space(8.0);
+                        hero_body(ui);
+                    }
+                });
+
+                ui.add_space(12.0);
+
                 // Section 1: Quick Access in a clean responsive grid (NEVER overflows!)
                 ui.label(
                     RichText::new(tr.quick_access())
-                        .size(15.0)
+                        .font(heading_font(16.0))
                         .strong()
                         .color(palette.text),
                 );
@@ -895,7 +1049,7 @@ impl ExplorerState {
                             };
                             draw_card(ui, qa_w, 9, palette, |ui| {
                                 ui.horizontal(|ui| {
-                                    draw_folder_icon(ui, 18.0, palette.folder_amber);
+                                    draw_casilla(ui, 30.0, palette.folder_amber, CasillaIcon::Folder);
                                     let btn_w = (ui.available_width() - 4.0).max(60.0);
                                     if ui
                                         .add_sized(
@@ -920,10 +1074,10 @@ impl ExplorerState {
 
                 ui.add_space(12.0);
 
-                // Section 2: Devices and Drives (Clean Windows 11 Cards with forced TopDown layout!)
+                // Section 2: Devices and Drives (Alan Pino rounded drawer cards!)
                 ui.label(
                     RichText::new(tr.drives_title())
-                        .size(15.0)
+                        .font(heading_font(16.0))
                         .strong()
                         .color(palette.text),
                 );
@@ -948,10 +1102,10 @@ impl ExplorerState {
                                     usage_color(drive.used_fraction(), palette)
                                 };
 
-                                // Header row: icon + drive name + badge
+                                // Header row: casilla icon + drive name + badge
                                 ui.horizontal(|ui| {
-                                    draw_drive_icon(ui, 20.0, palette, accent);
-                                    let name_w = (inner_w - 90.0).max(100.0);
+                                    draw_casilla(ui, 32.0, accent, CasillaIcon::Drive);
+                                    let name_w = (inner_w - 102.0).max(90.0);
                                     ui.add_sized(
                                         [name_w, 20.0],
                                         egui::Label::new(
@@ -1065,7 +1219,7 @@ impl ExplorerState {
                 // Section 3: Maintenance Tools Cards
                 ui.label(
                     RichText::new(tr.tools_title())
-                        .size(15.0)
+                        .font(heading_font(16.0))
                         .strong()
                         .color(palette.text),
                 );
@@ -1110,10 +1264,29 @@ impl ExplorerState {
                             if ci > 0 {
                                 ui.add_space(drv_gap - 6.0);
                             }
-                            draw_card(ui, tool_w, 11, palette, |ui| {
-                                ui.label(RichText::new(title).size(13.5).strong().color(col));
-                                ui.label(RichText::new(desc).size(11.5).color(palette.text_muted));
-                                ui.add_space(4.0);
+                            draw_card(ui, tool_w, 12, palette, |ui| {
+                                let icon = match kind {
+                                    0 => CasillaIcon::Clean,
+                                    1 => CasillaIcon::Duplicates,
+                                    _ => CasillaIcon::Trash,
+                                };
+                                ui.horizontal(|ui| {
+                                    draw_casilla(ui, 34.0, col, icon);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(title)
+                                                .font(heading_font(14.0))
+                                                .strong()
+                                                .color(col),
+                                        );
+                                        ui.label(
+                                            RichText::new(desc)
+                                                .size(11.5)
+                                                .color(palette.text_muted),
+                                        );
+                                    });
+                                });
+                                ui.add_space(6.0);
                                 if ui
                                     .add(solid_button(
                                         RichText::new(tr.scan())

@@ -10,8 +10,8 @@ use crate::platform::drives::{
     DriveInfo, QuickPlace, default_home_dir, list_drives, list_quick_places,
 };
 use crate::theme::{
-    Palette, ThemeMode, draw_bar, draw_drive_icon, draw_folder_icon, outline_button, solid_button,
-    usage_color,
+    Palette, ThemeMode, draw_archivador_logo, draw_bar, draw_drive_icon, draw_folder_icon,
+    heading_font, install_fonts, outline_button, solid_button, usage_color,
 };
 use crate::ui::AppCommand;
 use crate::ui::cleaner::CleanerState;
@@ -344,6 +344,7 @@ impl DiskPulseApp {
 impl eframe::App for DiskPulseApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.theme_applied {
+            install_fonts(ctx);
             Palette::from_mode(self.theme_mode).apply(ctx, self.theme_mode);
             self.theme_applied = true;
         }
@@ -491,10 +492,10 @@ impl eframe::App for DiskPulseApp {
                             if ui.add(outline_button("Panel")).clicked() {
                                 self.show_sidebar_mobile = !self.show_sidebar_mobile;
                             }
-                            draw_drive_icon(ui, 18.0, palette, palette.accent);
+                            draw_archivador_logo(ui, 26.0);
                             ui.label(
                                 RichText::new("DiskPulse")
-                                    .size(16.0)
+                                    .font(heading_font(17.0))
                                     .strong()
                                     .color(palette.text),
                             );
@@ -519,10 +520,10 @@ impl eframe::App for DiskPulseApp {
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        draw_drive_icon(ui, 18.0, palette, palette.accent);
+                        draw_archivador_logo(ui, 28.0);
                         ui.label(
                             RichText::new("DiskPulse")
-                                .size(16.0)
+                                .font(heading_font(17.5))
                                 .strong()
                                 .color(palette.text),
                         );
