@@ -20,7 +20,7 @@ Unicode True
 
 ; Pages (Siguiente -> Licencia -> Carpeta -> Instalar -> Finalizar)
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!insertmacro MUI_PAGE_LICENSE "..\..\..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
@@ -36,8 +36,8 @@ Unicode True
 Section "DiskPulse (Principal)" SecMain
   SetOutPath "$INSTDIR"
   File "..\..\target\release\${APP_EXE}"
-  File "..\..\LICENSE"
-  File "..\..\README.md"
+  File "..\..\..\LICENSE"
+  File "..\..\..\README.md"
 
   WriteRegStr HKLM "Software\${APP_NAME}" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

@@ -6,7 +6,7 @@ authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
 description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."
 license = "MIT"
 repository = "https://github.com/GaoxG24/DiskPulse"
-readme = "README.md"
+readme = "../README.md"
 keywords = ["disk-analyzer", "cleaner", "duplicates", "egui", "rust"]
 categories = ["filesystem", "gui"]
 
