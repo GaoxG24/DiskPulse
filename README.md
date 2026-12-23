@@ -21,10 +21,12 @@
 | Carpeta | Contenido |
 |---|---|
 | `movil/` | App Android (Kotlin). Sus versiones se publican con etiquetas `movil-v*`. |
-| `escritorio/` | App en Rust para Windows, Linux, macOS y Android. Sus versiones usan etiquetas `v*`. |
-| `escritorio/packaging/` | Instaladores propios de cada sistema. |
+| `windows/` | App en Rust para Windows y su instalador. |
+| `linux/` | App en Rust para Linux y su instalador. De aqui salen tambien las versiones de macOS y Android en Rust. |
 
-Ramas: `movil` solo cambia `movil/`; `windows` y `linux` comparten `escritorio/`, y cada una deja sin tocar el instalador de la otra.
+Las versiones de escritorio se publican con etiquetas `v*`.
+
+Ramas: `movil`, `windows` y `linux` cambian solo la carpeta de su mismo nombre.
 
 ## Instalar en Linux desde el Release
 

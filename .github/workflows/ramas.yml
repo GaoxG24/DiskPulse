@@ -18,8 +18,8 @@ jobs:
         run: |
           case "$RAMA" in
             movil)   permitido='^movil/';      prohibido='^$' ;;
-            windows) permitido='^escritorio/'; prohibido='^escritorio/packaging/linux/' ;;
-            linux)   permitido='^escritorio/'; prohibido='^escritorio/packaging/windows/' ;;
+            windows) permitido='^windows/';    prohibido='^$' ;;
+            linux)   permitido='^linux/';      prohibido='^$' ;;
             *) echo "Rama sin restricciones"; exit 0 ;;
           esac
           git diff --name-only --no-renames "$BASE...HEAD" > "$RUNNER_TEMP/cambios.txt"

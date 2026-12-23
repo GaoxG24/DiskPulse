@@ -9,13 +9,11 @@ on:
 permissions:
   contents: write
 
-# El codigo de escritorio (Rust) vive en escritorio/
-defaults:
-  run:
-    working-directory: escritorio
-
 jobs:
   build-linux:
+    defaults:
+      run:
+        working-directory: linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,9 +38,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: DiskPulse-linux-x86_64
-          path: escritorio/DiskPulse-linux-x86_64.tar.gz
+          path: linux/DiskPulse-linux-x86_64.tar.gz
 
   build-windows:
+    defaults:
+      run:
+        working-directory: windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,10 +62,13 @@ jobs:
         with:
           name: DiskPulse-windows-x86_64
           path: |
-            escritorio/packaging/windows/DiskPulse-Setup-x86_64.exe
-            escritorio/DiskPulse-windows-x86_64-portable.zip
+            windows/packaging/windows/DiskPulse-Setup-x86_64.exe
+            windows/DiskPulse-windows-x86_64-portable.zip
 
   build-macos:
+    defaults:
+      run:
+        working-directory: linux
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,9 +83,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: DiskPulse-macos
-          path: escritorio/DiskPulse-macos.tar.gz
+          path: linux/DiskPulse-macos.tar.gz
 
   build-android:
+    defaults:
+      run:
+        working-directory: linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -114,7 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: DiskPulse-android-apk
-          path: escritorio/DiskPulse-android-arm.apk
+          path: linux/DiskPulse-android-arm.apk
 
   publish-release:
     if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-android.result == 'success')
