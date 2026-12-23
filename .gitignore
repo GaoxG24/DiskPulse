@@ -1,4 +1,4 @@
-/target
+/escritorio/target
 **/*.rs.bk
 *.exe
 *.apk

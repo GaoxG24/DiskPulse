@@ -16,6 +16,16 @@
   - Pipeline rápido en 3 fases: **Tamaño exacto -> Hash parcial -> BLAKE3 completo** con selección inteligente (*Conservar más antiguo* / *Conservar más reciente*).
 - **Buscador de Carpetas Vacías**: Limpieza ordenada de abajo hacia arriba.
 
+## Estructura del repositorio
+
+| Carpeta | Contenido |
+|---|---|
+| `movil/` | App Android (Kotlin). Sus versiones se publican con etiquetas `movil-v*`. |
+| `escritorio/` | App en Rust para Windows, Linux, macOS y Android. Sus versiones usan etiquetas `v*`. |
+| `escritorio/packaging/` | Instaladores propios de cada sistema. |
+
+Ramas: `movil` solo cambia `movil/`; `windows` y `linux` comparten `escritorio/`, y cada una deja sin tocar el instalador de la otra.
+
 ## Instalar en Linux desde el Release
 
 ```bash
