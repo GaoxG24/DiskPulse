@@ -63,11 +63,11 @@ En Windows y Linux cada categoría lleva una etiqueta: **SEGURO**, **RECACHÉ** 
 
 | Carpeta | Contenido |
 |---|---|
-| `movil/` | App Android. Sus versiones se publican con etiquetas `movil-v*`. |
+| `movil/` | App Android. |
 | `windows/` | App en Rust para Windows y su instalador. |
-| `linux/` | App en Rust para Linux y su instalador. De aquí salen también las versiones en Rust para macOS y Android. |
+| `linux/` | App en Rust para Linux y su instalador. |
 
-Las versiones de escritorio se publican con etiquetas `v*`.
+Cada plataforma publica sus versiones con su propia etiqueta: `movil-v*`, `windows-v*` y `linux-v*`.
 
 Ramas: `movil`, `windows` y `linux` cambian solo la carpeta de su mismo nombre.
 

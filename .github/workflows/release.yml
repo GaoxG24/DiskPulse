@@ -3,7 +3,8 @@ name: Build & Release DiskPulse
 on:
   push:
     tags:
-      - "v*"
+      - "linux-v*"
+      - "windows-v*"
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   build-linux:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'linux-v')
     defaults:
       run:
         working-directory: linux
@@ -41,6 +43,7 @@ jobs:
           path: linux/DiskPulse-linux-x86_64.tar.gz
 
   build-windows:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'windows-v')
     defaults:
       run:
         working-directory: windows
@@ -65,67 +68,9 @@ jobs:
             windows/packaging/windows/DiskPulse-Setup-x86_64.exe
             windows/DiskPulse-windows-x86_64-portable.zip
 
-  build-macos:
-    defaults:
-      run:
-        working-directory: linux
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build macOS binary
-        run: cargo build --release
-      - name: Package macOS tar.gz
-        run: |
-          mkdir -p dist/DiskPulse.app/Contents/MacOS
-          cp target/release/diskpulse dist/DiskPulse.app/Contents/MacOS/diskpulse
-          tar -czf DiskPulse-macos.tar.gz -C dist DiskPulse.app
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DiskPulse-macos
-          path: linux/DiskPulse-macos.tar.gz
-
-  build-android:
-    defaults:
-      run:
-        working-directory: linux
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
-      - name: Configure Android SDK/NDK & cargo-apk
-        run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMGR=$(ls -d "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager | head -n 1)
-          yes | "$SDKMGR" --licenses >/dev/null || true
-          "$SDKMGR" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$SDK_DIR/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          cargo install cargo-apk
-      - name: Build & sign APK
-        run: |
-          keytool -genkeypair -v -keystore release.keystore -alias diskpulse -keyalg RSA -keysize 2048 -validity 10000 -storepass diskpulse -keypass diskpulse -dname "CN=DiskPulse,O=OpenSource"
-          CARGO_APK_RELEASE_KEYSTORE="$PWD/release.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD="diskpulse" cargo apk build --release --lib
-          APK_IN=$(find target -name "*.apk" | head -n 1)
-          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -p -f 4 "$APK_IN" aligned.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" sign --ks release.keystore --ks-pass pass:diskpulse --key-pass pass:diskpulse --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out DiskPulse-android-arm.apk aligned.apk
-          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c -p -v 4 DiskPulse-android-arm.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs DiskPulse-android-arm.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DiskPulse-android-apk
-          path: linux/DiskPulse-android-arm.apk
-
   publish-release:
-    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-android.result == 'success')
-    needs: [build-linux, build-windows, build-macos, build-android]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && (needs.build-linux.result == 'success' || needs.build-windows.result == 'success') }}
+    needs: [build-linux, build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
