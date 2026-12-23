@@ -1,27 +1,40 @@
 package com.diskpulse.app
 
+import android.app.NativeActivity
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.compose.setContent
-import androidx.appcompat.app.AppCompatActivity
+import android.view.WindowManager
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.diskpulse.app.datos.permisos.Permisos
-import com.diskpulse.app.ui.nav.Raiz
-import dagger.hilt.android.AndroidEntryPoint
-import javax.inject.Inject
+import androidx.core.view.WindowCompat
 
-@AndroidEntryPoint
-class MainActivity : AppCompatActivity() {
-    @Inject
-    lateinit var permisos: Permisos
-
+/**
+ * Contenedor nativo mínimo: toda la interfaz gráfica y lógica se renderiza 100% en Rust (`egui`/`eframe`).
+ */
+class MainActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        runCatching { installSplashScreen() }
+        AndroidBridge.attachActivity(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         super.onCreate(savedInstanceState)
-        setContent { Raiz() }
     }
 
     override fun onResume() {
         super.onResume()
-        permisos.actualizar()
+        AndroidBridge.attachActivity(this)
+        AndroidBridge.bumpResumeCounter()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        AndroidBridge.bumpResumeCounter()
     }
 }
