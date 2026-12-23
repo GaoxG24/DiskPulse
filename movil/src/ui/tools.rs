@@ -309,7 +309,7 @@ impl ToolsState {
             }
         });
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("Mín: {} MB", self.large_min_mb))
                     .size(12.5)
@@ -380,7 +380,9 @@ impl ToolsState {
                             kind_casilla_icon(item.kind),
                         );
                         ui.add_space(6.0);
+                        let tw = ui.available_width().max(80.0);
                         ui.vertical(|ui| {
+                            ui.set_width(tw);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&item.name)
@@ -390,14 +392,17 @@ impl ToolsState {
                                 )
                                 .truncate(),
                             );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {}",
-                                    format_bytes(item.size),
-                                    item.path.display()
-                                ))
-                                .size(11.5)
-                                .color(pal.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        format_bytes(item.size),
+                                        item.path.display()
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_muted),
+                                )
+                                .truncate(),
                             );
                         });
                     });
@@ -438,7 +443,7 @@ impl ToolsState {
                 .color(pal.text_muted),
             );
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if self.dup_busy {
                     ui.spinner();
                     ui.label(RichText::new(tr.analyzing()).color(pal.primary));
@@ -756,7 +761,7 @@ impl ToolsState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add(outline_pill_btn(
-                                    if self.wa_expanded == gi { "▲" } else { "▼" },
+                                    if self.wa_expanded == gi { "-" } else { "+" },
                                     pal,
                                 ))
                                 .clicked()
@@ -891,35 +896,44 @@ impl ToolsState {
                     ui.horizontal(|ui| {
                         draw_casilla(ui, 38.0, pal.cat_color(crate::models::Category::Apps), CasillaIcon::Apps);
                         ui.add_space(8.0);
+                        let tw = ui.available_width().max(80.0);
                         ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(&a.name)
-                                    .font(heading_font(14.0))
-                                    .strong()
-                                    .color(pal.text),
+                            ui.set_width(tw);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&a.name)
+                                        .font(heading_font(14.0))
+                                        .strong()
+                                        .color(pal.text),
+                                )
+                                .truncate(),
                             );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · App {} · Datos {} · Caché {}",
-                                    format_bytes(a.total_bytes()),
-                                    format_bytes(a.app_bytes),
-                                    format_bytes(a.data_bytes),
-                                    format_bytes(a.cache_bytes)
-                                ))
-                                .size(11.5)
-                                .color(pal.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · App {} · Datos {} · Caché {}",
+                                        format_bytes(a.total_bytes()),
+                                        format_bytes(a.app_bytes),
+                                        format_bytes(a.data_bytes),
+                                        format_bytes(a.cache_bytes)
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_muted),
+                                )
+                                .wrap(),
                             );
                         });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !a.is_system
-                                && ui.add(outline_pill_btn(tr.delete(), pal)).clicked()
-                            {
-                                android_bridge::uninstall_app(&a.pkg);
-                            }
-                            if ui.add(outline_pill_btn("Info", pal)).clicked() {
-                                android_bridge::open_app_info(&a.pkg);
-                            }
-                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !a.is_system
+                            && ui.add(outline_pill_btn(tr.delete(), pal)).clicked()
+                        {
+                            android_bridge::uninstall_app(&a.pkg);
+                        }
+                        if ui.add(outline_pill_btn("Info", pal)).clicked() {
+                            android_bridge::open_app_info(&a.pkg);
+                        }
                     });
                 });
                 ui.add_space(6.0);
@@ -1020,21 +1034,29 @@ impl ToolsState {
                         }
                         draw_casilla(ui, 36.0, pal.text_muted, CasillaIcon::Trash);
                         ui.add_space(6.0);
+                        let tw = ui.available_width().max(80.0);
                         ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(&it.name)
-                                    .font(heading_font(13.5))
-                                    .strong()
-                                    .color(pal.text),
+                            ui.set_width(tw);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&it.name)
+                                        .font(heading_font(13.5))
+                                        .strong()
+                                        .color(pal.text),
+                                )
+                                .truncate(),
                             );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · Eliminado el {}",
-                                    format_bytes(it.size),
-                                    format_date_ms(it.deleted_ms)
-                                ))
-                                .size(11.5)
-                                .color(pal.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · Eliminado el {}",
+                                        format_bytes(it.size),
+                                        format_date_ms(it.deleted_ms)
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_muted),
+                                )
+                                .truncate(),
                             );
                         });
                     });
@@ -1166,21 +1188,29 @@ impl ToolsState {
                             kind_casilla_icon(it.kind),
                         );
                         ui.add_space(6.0);
+                        let tw = ui.available_width().max(80.0);
                         ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(&it.name)
-                                    .font(heading_font(13.5))
-                                    .strong()
-                                    .color(pal.text),
+                            ui.set_width(tw);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&it.name)
+                                        .font(heading_font(13.5))
+                                        .strong()
+                                        .color(pal.text),
+                                )
+                                .truncate(),
                             );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {}",
-                                    format_bytes(it.size),
-                                    format_date_ms(it.modified_ms)
-                                ))
-                                .size(11.5)
-                                .color(pal.text_muted),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        format_bytes(it.size),
+                                        format_date_ms(it.modified_ms)
+                                    ))
+                                    .size(11.5)
+                                    .color(pal.text_muted),
+                                )
+                                .truncate(),
                             );
                         });
                     });
@@ -1369,18 +1399,21 @@ fn header_back(
     title: &str,
     nav: &mut Vec<UiNav>,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .add(outline_pill_btn(format!("← {}", tr.back()), pal))
             .clicked()
         {
             nav.push(UiNav::Back);
         }
-        ui.label(
-            RichText::new(title)
-                .font(heading_font(20.0))
-                .strong()
-                .color(pal.text),
+        ui.add(
+            egui::Label::new(
+                RichText::new(title)
+                    .font(heading_font(20.0))
+                    .strong()
+                    .color(pal.text),
+            )
+            .wrap(),
         );
     });
     ui.add_space(8.0);

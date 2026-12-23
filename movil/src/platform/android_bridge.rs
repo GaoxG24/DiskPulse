@@ -10,24 +10,50 @@ mod imp {
     use crate::models::{Category, InstalledAppInfo, PermissionsState, StorageStats, VolumeInfo};
 
     static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+    static BRIDGE_VM: OnceLock<JavaVM> = OnceLock::new();
     static BRIDGE_CLS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
 
-    /// Registers `AndroidApp` and caches a global reference to `com.diskpulse.app.AndroidBridge`.
+    /// Called directly from `MainActivity.onCreate()` via `nativeInitBridge(AndroidBridge::class.java)`.
+    /// Caches the exact `JavaVM` and `Global<JClass>` on the Java UI thread with zero ClassLoader risk.
+    pub fn register_bridge_from_java<'local>(
+        mut unowned_env: jni::EnvUnowned<'local>,
+        bridge_cls: JClass<'local>,
+    ) {
+        let _ = unowned_env
+            .with_env(|env| -> jni::errors::Result<()> {
+                if let Ok(vm) = env.get_java_vm() {
+                    let _ = BRIDGE_VM.set(vm);
+                }
+                let global = env.new_global_ref(&bridge_cls)?;
+                let _ = BRIDGE_CLS.set(global);
+                Ok(())
+            })
+            .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+    }
+
+    /// Registers `AndroidApp` and ensures `com.diskpulse.app.AndroidBridge` is cached.
     pub fn init(app: AndroidApp) {
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-        let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-            let raw_act = app.activity_as_ptr() as jni::sys::jobject;
-            let activity = unsafe { env.as_cast_raw::<JObject>(&raw_act)? };
-            let cls = LoaderContext::FromObject(activity.as_ref()).load_class(
-                env,
-                jni_str!("com.diskpulse.app.AndroidBridge"),
-                true,
-            )?;
-            let cls_ref: &JClass<'_> = cls.as_ref();
-            let global = env.new_global_ref(cls_ref)?;
-            let _ = BRIDGE_CLS.set(global);
-            Ok(())
-        });
+        if BRIDGE_CLS.get().is_none() {
+            let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+                let raw_act = app.activity_as_ptr() as jni::sys::jobject;
+                let cls = if !raw_act.is_null() {
+                    let activity = unsafe { env.as_cast_raw::<JObject>(&raw_act)? };
+                    LoaderContext::FromObject(activity.as_ref()).load_class(
+                        env,
+                        jni_str!("com.diskpulse.app.AndroidBridge"),
+                        true,
+                    )
+                } else {
+                    env.find_class(jni_str!("com/diskpulse/app/AndroidBridge"))
+                }?;
+                let cls_ref: &JClass<'_> = cls.as_ref();
+                let global = env.new_global_ref(cls_ref)?;
+                let _ = BRIDGE_CLS.set(global);
+                Ok(())
+            });
+        }
+        let _ = BRIDGE_VM.set(vm);
         let _ = ANDROID_APP.set(app);
     }
 
@@ -35,8 +61,11 @@ mod imp {
     where
         F: FnOnce(&mut Env<'_>, &Global<JClass<'static>>) -> jni::errors::Result<T>,
     {
-        let app = ANDROID_APP.get()?;
         let cls = BRIDGE_CLS.get()?;
+        if let Some(vm) = BRIDGE_VM.get() {
+            return vm.attach_current_thread(|env| f(env, cls)).ok();
+        }
+        let app = ANDROID_APP.get()?;
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         vm.attach_current_thread(|env| f(env, cls)).ok()
     }
@@ -146,6 +175,7 @@ mod imp {
         }
     }
 
+    pub fn request_startup_runtime_perms() { call_void("requestStartupRuntimePerms"); }
     pub fn request_all_files() { call_void("requestAllFilesAccess"); }
     pub fn request_media() { call_void("requestMediaPerms"); }
     pub fn request_usage() { call_void("requestUsageAccess"); }
@@ -267,6 +297,16 @@ mod imp {
 }
 
 #[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_diskpulse_app_MainActivity_nativeInitBridge<'local>(
+    env: jni::EnvUnowned<'local>,
+    _activity: jni::objects::JObject<'local>,
+    bridge_cls: jni::objects::JClass<'local>,
+) {
+    imp::register_bridge_from_java(env, bridge_cls);
+}
+
+#[cfg(target_os = "android")]
 pub use imp::*;
 
 #[cfg(not(target_os = "android"))]
@@ -317,6 +357,7 @@ mod desktop_fallback {
         }
     }
 
+    pub fn request_startup_runtime_perms() {}
     pub fn request_all_files() {}
     pub fn request_media() {}
     pub fn request_usage() {}

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use egui::epaint::PathShape;
 use egui::{
-    Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Mesh,
-    Pos2, Rect, Shape, Stroke, TextWrapMode, Vec2, Visuals,
+    Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Pos2,
+    Rect, Shape, Stroke, TextWrapMode, Vec2, Visuals,
 };
 
 use crate::models::{Category, FileKind, ThemePref};
@@ -236,7 +236,10 @@ pub fn draw_badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(11.0).strong().color(fg));
+            ui.add(
+                egui::Label::new(egui::RichText::new(text).size(11.0).strong().color(fg))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
         });
 }
 
@@ -264,16 +267,14 @@ pub fn draw_tarjeta_hero(
     padding: i8,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    let (c_left, c_mid, c_right) = if pal.dark {
+    let (c_left, c_right) = if pal.dark {
         (
             Color32::from_rgb(0x12, 0x29, 0x6B),
-            Color32::from_rgb(0x0C, 0x3F, 0x6E),
             Color32::from_rgb(0x06, 0x4D, 0x55),
         )
     } else {
         (
             Color32::from_rgb(0xD6, 0xE9, 0xFF),
-            Color32::from_rgb(0xDD, 0xF6, 0xFF),
             Color32::from_rgb(0xD9, 0xFC, 0xEA),
         )
     };
@@ -284,26 +285,23 @@ pub fn draw_tarjeta_hero(
         .inner_margin(Margin::same(padding));
 
     let bg_idx = ui.painter().add(Shape::Noop);
+    let inner_w = (ui.available_width() - (padding as f32) * 2.0 - 2.0).max(80.0);
     let resp = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        add_contents(ui);
+        ui.vertical(|ui| {
+            ui.set_width(inner_w);
+            add_contents(ui);
+        });
     });
     let rect = resp.response.rect;
 
-    // Degradado diagonal aproximado por mesh + siluetas de cajones
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(rect.left_top(), c_left);
-    mesh.colored_vertex(Pos2::new(rect.center().x, rect.top()), c_mid);
-    mesh.colored_vertex(rect.right_top(), c_right);
-    mesh.colored_vertex(rect.left_bottom(), c_left);
-    mesh.colored_vertex(Pos2::new(rect.center().x, rect.bottom()), c_mid);
-    mesh.colored_vertex(rect.right_bottom(), c_right);
-    mesh.add_triangle(0, 1, 3);
-    mesh.add_triangle(1, 4, 3);
-    mesh.add_triangle(1, 2, 4);
-    mesh.add_triangle(2, 5, 4);
+    // Fondo diagonal azul-menta + siluetas de cajones SIEMPRE detrás del contenido en Shape::Vec
+    let mut bg_shapes = Vec::with_capacity(12);
+    bg_shapes.push(Shape::rect_filled(
+        rect,
+        CornerRadius::same(24),
+        lerp_color(c_left, c_right, 0.35),
+    ));
 
-    let mut shapes = vec![Shape::mesh(mesh)];
     let sil_w = 112.0;
     let sil_h = 40.0;
     let base_x = rect.right() - sil_w * 0.72;
@@ -312,53 +310,54 @@ pub fn draw_tarjeta_hero(
     for i in 0..3 {
         let dy = -6.0 + (i as f32) * (sil_h + 7.0);
         let box_rect = Rect::from_min_size(Pos2::new(base_x, rect.top() + dy), Vec2::new(sil_w, sil_h));
-        let col = alpha(pal.primary, 0.11 - (i as f32) * 0.024);
-        shapes.push(rotated_rect_shape(box_rect, pivot, angle, col));
+        let col = alpha(pal.primary, 0.12 - (i as f32) * 0.025);
+        if let Some(sh) = rotated_rect_clipped(box_rect, pivot, angle, col, rect) {
+            bg_shapes.push(sh);
+        }
         let handle = Rect::from_min_size(
             Pos2::new(base_x + sil_w * 0.18, rect.top() + dy + sil_h * 0.28),
             Vec2::new(sil_w * 0.28, 5.0),
         );
-        shapes.push(rotated_rect_shape(handle, pivot, angle, alpha(pal.primary, 0.18)));
+        if let Some(sh) = rotated_rect_clipped(handle, pivot, angle, alpha(pal.primary, 0.20), rect) {
+            bg_shapes.push(sh);
+        }
     }
-    shapes.push(Shape::rect_stroke(
+    bg_shapes.push(Shape::rect_stroke(
         rect,
         CornerRadius::same(24),
         Stroke::new(1.0, border_c),
         egui::StrokeKind::Inside,
     ));
 
-    // Paint behind by clipping to rounded card region cleanly via corner fill mask?
-    // Even simpler & crisp in egui: draw rounded card background first via layer order OR clip rect_filled:
-    // Actually Shape::rect_filled guarantees crisp rounded corners cleanly over bg:
-    let _ = bg_idx;
-    let painter_bg = ui.painter().with_clip_rect(rect);
-    let card_bg = lerp_color(c_left, c_right, 0.35);
-    ui.painter().set(
-        bg_idx,
-        Shape::rect_filled(rect, CornerRadius::same(24), card_bg),
-    );
-    for sh in shapes.into_iter().skip(1) {
-        painter_bg.add(sh);
-    }
+    ui.painter().set(bg_idx, Shape::Vec(bg_shapes));
 }
 
-fn rotated_rect_shape(r: Rect, pivot: Pos2, rad: f32, color: Color32) -> Shape {
+fn rotated_rect_clipped(
+    r: Rect,
+    pivot: Pos2,
+    rad: f32,
+    color: Color32,
+    clip: Rect,
+) -> Option<Shape> {
     let (s, c) = rad.sin_cos();
     let rot = |pt: Pos2| {
         let dx = pt.x - pivot.x;
         let dy = pt.y - pivot.y;
-        Pos2::new(pivot.x + dx * c - dy * s, pivot.y + dx * s + dy * c)
+        Pos2::new(
+            (pivot.x + dx * c - dy * s).clamp(clip.left() + 2.0, clip.right() - 2.0),
+            (pivot.y + dx * s + dy * c).clamp(clip.top() + 2.0, clip.bottom() - 2.0),
+        )
     };
-    Shape::convex_polygon(
-        vec![
-            rot(r.left_top()),
-            rot(r.right_top()),
-            rot(r.right_bottom()),
-            rot(r.left_bottom()),
-        ],
-        color,
-        Stroke::NONE,
-    )
+    let pts = vec![
+        rot(r.left_top()),
+        rot(r.right_top()),
+        rot(r.right_bottom()),
+        rot(r.left_bottom()),
+    ];
+    if pts[0].x >= pts[1].x - 1.0 && pts[0].y >= pts[3].y - 1.0 {
+        return None;
+    }
+    Some(Shape::convex_polygon(pts, color, Stroke::NONE))
 }
 
 pub fn draw_card_box(
@@ -369,22 +368,47 @@ pub fn draw_card_box(
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let fill = match tint {
-        Some(c) => lerp_color(pal.surface, c, 0.12),
+        Some(c) => lerp_color(pal.surface, c, 0.13),
         None => pal.surface,
     };
     let stroke_c = match tint {
         Some(c) => alpha(c, 0.35),
         None => alpha(pal.border, 0.7),
     };
+    let inner_w = (ui.available_width() - (padding as f32) * 2.0 - 2.0).max(60.0);
     egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, stroke_c))
         .corner_radius(CornerRadius::same(18))
         .inner_margin(Margin::same(padding))
         .show(ui, |ui| {
-            add_contents(ui);
+            ui.vertical(|ui| {
+                ui.set_width(inner_w);
+                add_contents(ui);
+            });
         })
         .response
+}
+
+/// Dibuja la ilustración circular centrada de Alan Pino (`Ilustracion` en `Diseno.kt` / `Permisos.kt`).
+pub fn draw_ilustracion(ui: &mut egui::Ui, color: Color32, icon: CasillaIcon) {
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(88.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.circle_filled(rect.center(), 44.0, alpha(color, 0.14));
+        p.circle_stroke(rect.center(), 44.0, Stroke::new(1.0, alpha(color, 0.28)));
+        draw_vector_icon(p, rect.center(), 42.0, color, icon);
+    });
+}
+
+/// Barra esqueleto animada (`Esqueleto.kt`).
+pub fn draw_esqueleto(ui: &mut egui::Ui, pal: &Palette, w: f32, h: f32) {
+    let t = ui.input(|i| i.time as f32);
+    let pulse = ((t * 2.8).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+    let col = lerp_color(pal.surface_high, pal.surface_highest, pulse);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same((h * 0.5) as u8), col);
+    ui.ctx().request_repaint();
 }
 
 /// Icono dentro de un cajón con su tirador abajo (`Casilla.kt`).

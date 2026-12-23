@@ -861,9 +861,11 @@ impl ExplorerState {
         cmds: &mut Vec<AppCommand>,
     ) {
         egui::ScrollArea::vertical()
+            .id_salt("this_pc_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let avail_w = (ui.available_width() - 8.0).max(240.0);
+                let avail_w = (ui.available_width() - 12.0).max(240.0);
+                ui.add_space(4.0);
 
                 // Hero Alan Pino card: Multi-volume ring summary + Quick Actions
                 let mut seen_vols: Vec<(u64, u64)> = Vec::new();
@@ -994,7 +996,9 @@ impl ExplorerState {
                                 &free_sub,
                             );
                             ui.add_space(12.0);
+                            let body_w = (ui.available_width() - 4.0).max(160.0);
                             ui.vertical(|ui| {
+                                ui.set_width(body_w);
                                 hero_body(ui);
                             });
                         });
@@ -1039,10 +1043,8 @@ impl ExplorerState {
 
                 for chunk in quick_places.chunks(qa_cols) {
                     ui.horizontal_top(|ui| {
-                        for (ci, qp) in chunk.iter().enumerate() {
-                            if ci > 0 {
-                                ui.add_space(qa_gap - 6.0);
-                            }
+                        ui.spacing_mut().item_spacing.x = qa_gap;
+                        for qp in chunk {
                             let lbl = match tr.lang {
                                 Lang::Es => qp.label_es,
                                 Lang::En => qp.label_en,
@@ -1090,10 +1092,8 @@ impl ExplorerState {
 
                 for chunk in drives.chunks(drv_cols) {
                     ui.horizontal_top(|ui| {
-                        for (ci, drive) in chunk.iter().enumerate() {
-                            if ci > 0 {
-                                ui.add_space(drv_gap - 6.0);
-                            }
+                        ui.spacing_mut().item_spacing.x = drv_gap;
+                        for drive in chunk {
                             draw_card(ui, drv_w, 12, palette, |ui| {
                                 let inner_w = ui.available_width();
                                 let accent = if drive.is_cloud_or_virtual {
@@ -1260,10 +1260,8 @@ impl ExplorerState {
 
                 for chunk in tools.chunks(tool_cols) {
                     ui.horizontal_top(|ui| {
-                        for (ci, &(title, desc, col, kind)) in chunk.iter().enumerate() {
-                            if ci > 0 {
-                                ui.add_space(drv_gap - 6.0);
-                            }
+                        ui.spacing_mut().item_spacing.x = drv_gap;
+                        for &(title, desc, col, kind) in chunk {
                             draw_card(ui, tool_w, 12, palette, |ui| {
                                 let icon = match kind {
                                     0 => CasillaIcon::Clean,

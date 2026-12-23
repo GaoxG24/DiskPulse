@@ -153,6 +153,41 @@ object AndroidBridge {
         return NotificationManagerCompat.from(c).areNotificationsEnabled()
     }
 
+    private fun launchFromActivity(act: Activity, intent: Intent) {
+        try {
+            act.startActivity(intent)
+        } catch (_: Throwable) {
+            act.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    @JvmStatic
+    fun requestStartupRuntimePerms() {
+        val act = actRef?.get() ?: return
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms += Manifest.permission.READ_MEDIA_IMAGES
+            perms += Manifest.permission.READ_MEDIA_VIDEO
+            perms += Manifest.permission.READ_MEDIA_AUDIO
+            perms += Manifest.permission.POST_NOTIFICATIONS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            perms += Manifest.permission.READ_EXTERNAL_STORAGE
+        } else {
+            perms += Manifest.permission.READ_EXTERNAL_STORAGE
+            perms += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        }
+        val missing = perms.filter {
+            act.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            act.runOnUiThread {
+                runCatching {
+                    ActivityCompat.requestPermissions(act, missing.toTypedArray(), 1004)
+                }
+            }
+        }
+    }
+
     @JvmStatic
     fun requestAllFilesAccess() {
         val act = actRef?.get() ?: return
@@ -160,15 +195,15 @@ object AndroidBridge {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val uri = Uri.parse("package:${act.packageName}")
                 try {
-                    act.startActivity(
-                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    launchFromActivity(
+                        act,
+                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri),
                     )
                 } catch (_: ActivityNotFoundException) {
                     runCatching {
-                        act.startActivity(
-                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        launchFromActivity(
+                            act,
+                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
                         )
                     }
                 }
@@ -191,8 +226,10 @@ object AndroidBridge {
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_AUDIO,
             )
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         act.runOnUiThread { ActivityCompat.requestPermissions(act, perms, 1002) }
     }
@@ -202,15 +239,13 @@ object AndroidBridge {
         val act = actRef?.get() ?: return
         act.runOnUiThread {
             runCatching {
-                act.startActivity(
-                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${act.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                launchFromActivity(
+                    act,
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${act.packageName}")),
                 )
             }.onFailure {
                 runCatching {
-                    act.startActivity(
-                        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
+                    launchFromActivity(act, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 }
             }
         }
@@ -221,9 +256,9 @@ object AndroidBridge {
         val act = actRef?.get() ?: return
         act.runOnUiThread {
             runCatching {
-                act.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                launchFromActivity(
+                    act,
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${act.packageName}")),
                 )
             }
         }
@@ -239,10 +274,10 @@ object AndroidBridge {
                 ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1003)
             } else {
                 runCatching {
-                    act.startActivity(
+                    launchFromActivity(
+                        act,
                         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, act.packageName)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, act.packageName),
                     )
                 }
             }
@@ -396,12 +431,16 @@ object AndroidBridge {
     }
 
     @JvmStatic
+    @Suppress("DEPRECATION")
     fun launchClearAppCache(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val act = actRef?.get() ?: return false
         return runCatching {
-            val i = Intent(StorageManager.ACTION_CLEAR_APP_CACHE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            act.startActivity(i)
+            act.runOnUiThread {
+                runCatching {
+                    act.startActivityForResult(Intent(StorageManager.ACTION_CLEAR_APP_CACHE), 1005)
+                }
+            }
             true
         }.getOrDefault(false)
     }

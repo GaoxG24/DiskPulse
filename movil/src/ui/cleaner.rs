@@ -10,11 +10,11 @@ use crate::core::rutas::Rutas;
 use crate::core::scanner::{CleanScanOutcome, scan_clean_and_duplicates};
 use crate::core::trash::TrashStore;
 use crate::i18n::Tr;
-use crate::models::{CleanGroup, CleanSafety, PermissionsState};
+use crate::models::{CleanCat, CleanGroup, CleanSafety, PermissionsState};
 use crate::platform::android_bridge;
 use crate::theme::{
-    CasillaIcon, Palette, draw_badge, draw_card_box, draw_casilla, draw_tarjeta_hero, heading_font,
-    outline_pill_btn, pill_btn,
+    CasillaIcon, Palette, draw_archivador, draw_badge, draw_card_box, draw_casilla,
+    draw_tarjeta_hero, heading_font, outline_pill_btn, pill_btn,
 };
 use crate::ui::{Route, UiNav};
 
@@ -147,17 +147,28 @@ impl CleanerState {
 
                 draw_tarjeta_hero(ui, pal, 18, |ui| {
                     if !self.scanned {
-                        ui.label(
-                            RichText::new(tr.clean_hero_title())
-                                .font(heading_font(20.0))
-                                .strong()
-                                .color(pal.text),
-                        );
-                        ui.label(
-                            RichText::new(tr.clean_hero_sub())
-                                .size(13.0)
-                                .color(pal.text_muted),
-                        );
+                        let t = ui.input(|i| i.time as f32);
+                        let sway = (t * 2.0).sin() * 0.45 + 0.50;
+                        ui.vertical_centered(|ui| {
+                            let (ar, _) = ui.allocate_exact_size(egui::Vec2::splat(146.0), egui::Sense::hover());
+                            draw_archivador(ui.painter(), ar, [0.35, sway * 0.7, sway], 0.0, 0.0);
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(tr.clean_hero_title())
+                                    .font(heading_font(20.0))
+                                    .strong()
+                                    .color(pal.text),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(tr.clean_hero_sub())
+                                    .size(13.0)
+                                    .color(pal.text_muted),
+                            );
+                        });
+                        if self.scanning {
+                            ui.ctx().request_repaint();
+                        }
                     } else {
                         ui.label(
                             RichText::new(tr.reclaimable())
@@ -176,28 +187,40 @@ impl CleanerState {
                                 .color(pal.text_muted),
                         );
                     }
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if self.scanning {
+                    ui.add_space(12.0);
+                    if self.scanning {
+                        ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(RichText::new(tr.analyzing()).color(pal.primary));
-                        } else {
-                            let lbl = if self.scanned {
-                                tr.analyze_again()
-                            } else {
-                                tr.analyze()
-                            };
+                        });
+                    } else if !self.scanned {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 50.0],
+                                pill_btn(
+                                    RichText::new(tr.analyze())
+                                        .font(heading_font(15.5))
+                                        .strong()
+                                        .color(pal.on_primary),
+                                    pal.primary,
+                                ),
+                            )
+                            .clicked()
+                        {
+                            self.start_scan(ui.ctx(), rutas.clone());
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
                             if ui
                                 .add(pill_btn(
-                                    RichText::new(lbl).strong().color(pal.on_primary),
+                                    RichText::new(tr.analyze_again()).strong().color(pal.on_primary),
                                     pal.primary,
                                 ))
                                 .clicked()
                             {
                                 self.start_scan(ui.ctx(), rutas.clone());
                             }
-                            if self.scanned
-                                && !self.selected.is_empty()
+                            if !self.selected.is_empty()
                                 && ui
                                     .add(pill_btn(
                                         RichText::new(tr.clean_now())
@@ -218,9 +241,63 @@ impl CleanerState {
                                 nav.push(UiNav::RefreshStorage);
                                 nav.push(UiNav::Toast(format!("{removed} elemento(s) limpiados")));
                             }
+                        });
+                    }
+                });
+
+                if !self.scanned {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(tr.t("¿Qué se analiza?", "What gets scanned?"))
+                            .font(heading_font(16.0))
+                            .strong()
+                            .color(pal.text),
+                    );
+                    ui.add_space(6.0);
+                    draw_card_box(ui, pal, None, 12, |ui| {
+                        for cat in [
+                            CleanCat::Temp,
+                            CleanCat::Empty,
+                            CleanCat::Apks,
+                            CleanCat::Downloads,
+                            CleanCat::Duplicates,
+                        ] {
+                            let (bb, bf) = match cat {
+                                CleanCat::Temp | CleanCat::Empty => {
+                                    (pal.secondary_container, pal.on_secondary_container)
+                                }
+                                _ => (pal.tertiary_container, pal.on_tertiary_container),
+                            };
+                            let safety = match cat {
+                                CleanCat::Temp | CleanCat::Empty => CleanSafety::Safe,
+                                _ => CleanSafety::Review,
+                            };
+                            ui.horizontal(|ui| {
+                                draw_casilla(ui, 38.0, pal.primary, CasillaIcon::Clean);
+                                ui.add_space(8.0);
+                                let tw = (ui.available_width() - 8.0).max(120.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width(tw);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new(tr.clean_cat_name(cat))
+                                                .font(heading_font(13.5))
+                                                .strong()
+                                                .color(pal.text),
+                                        );
+                                        draw_badge(ui, tr.safety_label(safety), bb, bf);
+                                    });
+                                    ui.label(
+                                        RichText::new(tr.clean_cat_desc(cat))
+                                            .size(11.5)
+                                            .color(pal.text_muted),
+                                    );
+                                });
+                            });
+                            ui.add_space(6.0);
                         }
                     });
-                });
+                }
 
                 ui.add_space(12.0);
 
@@ -326,7 +403,7 @@ impl CleanerState {
                                         let is_exp = self.expanded.contains(&idx);
                                         if ui
                                             .add(outline_pill_btn(
-                                                if is_exp { "▲" } else { "▼" },
+                                                if is_exp { "-" } else { "+" },
                                                 pal,
                                             ))
                                             .clicked()
@@ -447,7 +524,9 @@ impl CleanerState {
                         ui.horizontal(|ui| {
                             draw_casilla(ui, 42.0, col, icon);
                             ui.add_space(10.0);
+                            let tw = (ui.available_width() - 28.0).max(120.0);
                             ui.vertical(|ui| {
+                                ui.set_width(tw);
                                 ui.label(
                                     RichText::new(title)
                                         .font(heading_font(14.5))
@@ -456,13 +535,11 @@ impl CleanerState {
                                 );
                                 ui.label(RichText::new(sub).size(12.0).color(pal.text_muted));
                             });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new("›")
-                                        .font(heading_font(20.0))
-                                        .color(pal.text_muted),
-                                );
-                            });
+                            ui.label(
+                                RichText::new("›")
+                                    .font(heading_font(20.0))
+                                    .color(pal.text_muted),
+                            );
                         });
                     });
                     if resp.interact(egui::Sense::click()).clicked() {

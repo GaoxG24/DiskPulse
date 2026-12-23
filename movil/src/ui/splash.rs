@@ -69,13 +69,24 @@ impl SplashState {
                 ))
                 .layout(Layout::top_down(Align::Center)),
             |ui| {
-                let text_col = alpha(pal.text, title_alpha);
-                ui.label(
-                    RichText::new("DiskPulse")
-                        .font(heading_font(34.0))
-                        .strong()
-                        .color(text_col),
-                );
+                let ink = alpha(pal.text, title_alpha);
+                let accent = alpha(pal.primary, title_alpha);
+                ui.horizontal(|ui| {
+                    let gap = 0.0;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.label(
+                        RichText::new("Disk")
+                            .font(heading_font(36.0))
+                            .strong()
+                            .color(ink),
+                    );
+                    ui.label(
+                        RichText::new("Pulse")
+                            .font(heading_font(36.0))
+                            .strong()
+                            .color(accent),
+                    );
+                });
                 ui.add_space(4.0);
                 let mut sub_c: Color32 = pal.text_muted;
                 sub_c = alpha(sub_c, tag_alpha);
