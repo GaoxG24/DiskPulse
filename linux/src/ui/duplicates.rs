@@ -10,7 +10,11 @@ use crate::platform::actions;
 use crate::scanner::duplicates::{DuplicateProgress, DuplicateScanResult, run_duplicate_scan};
 use crate::theme::{CasillaIcon, Palette, draw_casilla, draw_pill, draw_tarjeta_hero, heading_font, outline_button, solid_button};
 use crate::ui::AppCommand;
-use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
+use crate::ui::preview::{
+    AsyncImageCache, PreviewAction, PreviewItem, draw_desktop_thumb, show_preview_modal,
+    supports_preview,
+};
+use crate::utils::{FileCategory, format_bytes, format_count, format_duration, format_unix_date};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinSizePreset {
@@ -56,6 +60,7 @@ pub struct DuplicatesState {
     pub progress: DuplicateProgress,
     rx: Option<Receiver<DuplicateScanResult>>,
     pub result: Option<DuplicateScanResult>,
+    pub preview_item: Option<PreviewItem>,
 }
 
 impl DuplicatesState {
@@ -70,6 +75,7 @@ impl DuplicatesState {
             progress: DuplicateProgress::default(),
             rx: None,
             result: None,
+            preview_item: None,
         }
     }
 
@@ -161,7 +167,14 @@ impl DuplicatesState {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        cache: &mut AsyncImageCache,
+        tr: &Tr,
+        palette: Palette,
+        cmds: &mut Vec<AppCommand>,
+    ) {
         draw_tarjeta_hero(ui, palette, 14, |ui| {
             ui.horizontal(|ui| {
                 draw_casilla(ui, 42.0, palette.accent_bright, CasillaIcon::Duplicates);
@@ -472,8 +485,9 @@ impl DuplicatesState {
                 let show_date = avail >= 560.0;
                 let date_w = if show_date { 110.0 } else { 0.0 };
                 let open_w = 52.0;
-                let path_w = (avail - 40.0 - date_w - open_w - 28.0).max(100.0);
+                let path_w = (avail - 64.0 - date_w - open_w - 28.0).max(100.0);
 
+                let mut open_preview: Option<PreviewItem> = None;
                 egui::ScrollArea::vertical()
                     .id_salt("dups_scroll")
                     .auto_shrink([false, false])
@@ -526,6 +540,7 @@ impl DuplicatesState {
                                         });
                                 }
                                 FlatRow::File(gi, fi) => {
+                                    let f_sz = res.groups[gi].file_size;
                                     let f = &mut res.groups[gi].files[fi];
                                     egui::Frame::new()
                                         .fill(palette.surface)
@@ -534,6 +549,32 @@ impl DuplicatesState {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
                                                 ui.checkbox(&mut f.selected, "");
+                                                let cat_kind = FileCategory::from_path(&f.path);
+                                                if draw_desktop_thumb(
+                                                    ui,
+                                                    cache,
+                                                    palette,
+                                                    &f.path,
+                                                    false,
+                                                    cat_kind,
+                                                    18.0,
+                                                )
+                                                .clicked()
+                                                    && supports_preview(&f.path, false)
+                                                {
+                                                    let name = f
+                                                        .path
+                                                        .file_name()
+                                                        .map(|n| n.to_string_lossy().to_string())
+                                                        .unwrap_or_default();
+                                                    open_preview = Some(PreviewItem {
+                                                        path: f.path.clone(),
+                                                        name,
+                                                        size: f_sz,
+                                                        modified_unix: f.modified_unix,
+                                                        category: cat_kind,
+                                                    });
+                                                }
                                                 let path_str = f.path.to_string_lossy().to_string();
                                                 ui.add_sized(
                                                     [path_w, 20.0],
@@ -565,6 +606,33 @@ impl DuplicatesState {
                             }
                         }
                     });
+                if let Some(p) = open_preview {
+                    self.preview_item = Some(p);
+                }
             });
+
+        if let Some(prev) = self.preview_item.clone() {
+            let cur_sel = self.result.as_ref().and_then(|r| {
+                r.groups
+                    .iter()
+                    .flat_map(|g| g.files.iter())
+                    .find(|f| f.path == prev.path)
+                    .map(|f| f.selected)
+            });
+            match show_preview_modal(ui.ctx(), cache, palette, tr, &prev, cur_sel) {
+                PreviewAction::None => {}
+                PreviewAction::ToggleSelect => {
+                    if let Some(res) = &mut self.result {
+                        for g in &mut res.groups {
+                            if let Some(f) = g.files.iter_mut().find(|f| f.path == prev.path) {
+                                f.selected = !f.selected;
+                                break;
+                            }
+                        }
+                    }
+                }
+                PreviewAction::Close => self.preview_item = None,
+            }
+        }
     }
 }

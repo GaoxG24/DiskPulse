@@ -24,14 +24,17 @@ pub fn compute_entry_size(path: &Path) -> u64 {
         return meta.len();
     }
     let mut total = 0u64;
-    for entry in jwalk::WalkDir::new(path).skip_hidden(false).follow_links(false) {
-        if let Ok(e) = entry
-            && e.file_type().is_file()
-            && let Ok(m) = e.metadata()
-        {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    crate::utils::walk_files(
+        path,
+        None,
+        false,
+        &cancel,
+        &|_, _| true,
+        |_, m| {
             total = total.saturating_add(m.len());
-        }
-    }
+        },
+    );
     total
 }
 

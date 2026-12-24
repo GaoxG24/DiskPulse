@@ -109,47 +109,33 @@ pub fn run_duplicate_scan(
     let mut by_size: HashMap<u64, Vec<(PathBuf, i64)>> = HashMap::new();
     let mut total_files_checked = 0u64;
 
-    let walker = jwalk::WalkDir::new(&root)
-        .skip_hidden(skip_hidden)
-        .follow_links(false)
-        .process_read_dir(move |_depth, _path, _read_dir_state, children| {
-            children.retain(|res| match res {
-                Ok(entry) => {
-                    let p = entry.path();
-                    if is_protected_dir(&p) {
-                        return false;
-                    }
-                    if stay_on_fs
-                        && entry.file_type().is_dir()
-                        && let (Some(rdev), Ok(m)) = (root_dev, entry.metadata())
-                        && let Some(cdev) = dev_id(&m)
-                    {
-                        return rdev == cdev;
-                    }
-                    true
-                }
-                Err(_) => false,
-            });
-        });
-
-    for entry in walker {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let Ok(e) = entry else { continue };
-        if !e.file_type().is_file() {
-            continue;
-        }
-        let Ok(meta) = e.metadata() else { continue };
-        let size = meta.len();
-        total_files_checked += 1;
-        progress.processed.fetch_add(1, Ordering::Relaxed);
-        if size < min_size_bytes.max(1) {
-            continue;
-        }
-        let mod_unix = meta.modified().map(system_time_to_unix).unwrap_or(0);
-        by_size.entry(size).or_default().push((e.path(), mod_unix));
-    }
+    crate::utils::walk_files(
+        &root,
+        None,
+        skip_hidden,
+        &cancel,
+        &|p, m| {
+            if is_protected_dir(p) {
+                return false;
+            }
+            if stay_on_fs
+                && let (Some(rdev), Some(cdev)) = (root_dev, dev_id(m))
+            {
+                return rdev == cdev;
+            }
+            true
+        },
+        |p, meta| {
+            let size = meta.len();
+            total_files_checked += 1;
+            progress.processed.fetch_add(1, Ordering::Relaxed);
+            if size < min_size_bytes.max(1) {
+                return;
+            }
+            let mod_unix = meta.modified().map(system_time_to_unix).unwrap_or(0);
+            by_size.entry(size).or_default().push((p.to_path_buf(), mod_unix));
+        },
+    );
 
     // Filter out unique sizes immediately
     let size_groups: Vec<(u64, Vec<(PathBuf, i64)>)> = by_size

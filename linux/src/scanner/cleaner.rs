@@ -82,21 +82,20 @@ fn dir_size(path: &Path, cancel: &AtomicBool) -> (u64, i64) {
         return (0, latest);
     }
     let mut total = 0u64;
-    for entry in jwalk::WalkDir::new(path).skip_hidden(false) {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let Ok(e) = entry else { continue };
-        if e.file_type().is_file()
-            && let Ok(m) = e.metadata()
-        {
+    crate::utils::walk_files(
+        path,
+        None,
+        false,
+        cancel,
+        &|_, _| true,
+        |_, m| {
             total = total.saturating_add(m.len());
             let mod_s = m.modified().map(system_time_to_unix).unwrap_or(0);
             if mod_s > latest {
                 latest = mod_s;
             }
-        }
-    }
+        },
+    );
     (total, latest)
 }
 
@@ -394,57 +393,44 @@ pub fn run_junk_scan(cancel: Arc<AtomicBool>, progress: JunkProgress) -> JunkSca
                     }
                 }
                 RuleMode::LogAndTempExtensions => {
-                    let walker = jwalk::WalkDir::new(&root)
-                        .max_depth(4)
-                        .follow_links(false)
-                        .process_read_dir(|_depth, _path, _state, children| {
-                            children.retain(|res| {
-                                res.as_ref()
-                                    .map(|e| !is_protected_dir(&e.path()))
-                                    .unwrap_or(false)
-                            });
-                        });
-                    for entry in walker {
-                        if cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let Ok(e) = entry else { continue };
-                        if !e.file_type().is_file() {
-                            continue;
-                        }
-                        let p = e.path();
-                        if is_protected_dir(&p) {
-                            continue;
-                        }
-                        let ext = p
-                            .extension()
-                            .and_then(|s| s.to_str())
-                            .map(|s| s.to_ascii_lowercase())
-                            .unwrap_or_default();
-                        if !matches!(
-                            ext.as_str(),
-                            "log" | "tmp" | "temp" | "dmp" | "bak" | "old" | "part" | "crdownload"
-                        ) {
-                            continue;
-                        }
-                        if let Ok(meta) = e.metadata() {
+                    crate::utils::walk_files(
+                        &root,
+                        Some(4),
+                        false,
+                        &cancel,
+                        &|dir, _| !is_protected_dir(dir),
+                        |p, meta| {
+                            if is_protected_dir(p) {
+                                return;
+                            }
+                            let ext = p
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .map(|s| s.to_ascii_lowercase())
+                                .unwrap_or_default();
+                            if !matches!(
+                                ext.as_str(),
+                                "log" | "tmp" | "temp" | "dmp" | "bak" | "old" | "part" | "crdownload"
+                            ) {
+                                return;
+                            }
                             let sz = meta.len();
                             if sz == 0 {
-                                continue;
+                                return;
                             }
                             let mod_unix = meta.modified().map(system_time_to_unix).unwrap_or(0);
                             cat_total = cat_total.saturating_add(sz);
                             progress.scanned_items.fetch_add(1, Ordering::Relaxed);
                             progress.scanned_bytes.fetch_add(sz, Ordering::Relaxed);
                             items.push(JunkItem {
-                                path: p,
+                                path: p.to_path_buf(),
                                 size: sz,
                                 modified_unix: mod_unix,
                                 selected: rule.default_checked,
                                 is_dir: false,
                             });
-                        }
-                    }
+                        },
+                    );
                 }
             }
         }

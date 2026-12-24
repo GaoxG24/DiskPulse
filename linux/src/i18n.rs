@@ -215,4 +215,38 @@ impl Tr {
             FileCategory::Other => self.t("Otros", "Other"),
         }
     }
+
+    pub fn tab_software(&self) -> &'static str {
+        self.t("Software", "Software")
+    }
+    pub fn tab_transfer(&self) -> &'static str {
+        self.t("Transferir", "Share")
+    }
+    pub fn ram_system(&self) -> &'static str {
+        self.t("Memoria RAM", "System RAM")
+    }
+    pub fn preview_title(&self) -> &'static str {
+        self.t("Vista previa", "Preview")
+    }
+    pub fn apps_with_window(&self) -> &'static str {
+        self.t("Apps (con interfaz)", "Desktop Apps")
+    }
+    pub fn all_packages(&self) -> &'static str {
+        self.t("Todos los paquetes", "All Packages")
+    }
+    pub fn search_apps(&self) -> &'static str {
+        self.t("Buscar programa o editor...", "Search app or publisher...")
+    }
+    pub fn open_folder(&self) -> &'static str {
+        self.t("Abrir carpeta", "Open folder")
+    }
+    pub fn uninstall(&self) -> &'static str {
+        self.t("Desinstalar", "Uninstall")
+    }
+    pub fn uninstall_confirm(&self) -> &'static str {
+        self.t(
+            "Se lanzará el desinstalador nativo del sistema para esta aplicación.",
+            "This will launch the system's native uninstaller for this application.",
+        )
+    }
 }

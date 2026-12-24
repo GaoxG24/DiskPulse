@@ -3,6 +3,7 @@ pub mod i18n;
 pub mod platform;
 pub mod scanner;
 pub mod theme;
+pub mod transfer;
 pub mod ui;
 pub mod utils;
 

@@ -11,13 +11,16 @@ use crate::platform::actions;
 use crate::platform::drives::{DriveInfo, QuickPlace};
 use crate::scanner::disk::{DiskScanProgress, DiskScanResult, run_disk_scan};
 use crate::theme::{
-    CasillaIcon, Palette, draw_anillo, draw_bar, draw_card, draw_casilla, draw_file_icon,
-    draw_folder_icon, draw_pill, draw_tarjeta_hero, heading_font, outline_button, solid_button,
-    usage_color,
+    CasillaIcon, Palette, draw_anillo, draw_bar, draw_card, draw_casilla, draw_pill,
+    draw_tarjeta_hero, heading_font, outline_button, solid_button, usage_color,
 };
 use crate::ui::AppCommand;
+use crate::ui::preview::{
+    AsyncImageCache, PreviewAction, PreviewItem, draw_desktop_thumb, show_preview_modal,
+    supports_preview,
+};
 use crate::utils::{
-    FileCategory, format_bytes, format_count, format_duration, format_unix_date,
+    FileCategory, RamSnapshot, format_bytes, format_count, format_duration, format_unix_date,
     system_time_to_unix,
 };
 
@@ -106,6 +109,7 @@ pub struct ExplorerState {
     rename_target: Option<PathBuf>,
     rename_input: String,
     properties_info: Option<PropertiesInfo>,
+    preview_item: Option<PreviewItem>,
     pub error_dialog: Option<String>,
 }
 
@@ -138,6 +142,7 @@ impl ExplorerState {
             rename_target: None,
             rename_input: String::new(),
             properties_info: None,
+            preview_item: None,
             error_dialog: None,
         }
     }
@@ -402,6 +407,8 @@ impl ExplorerState {
         ui: &mut egui::Ui,
         drives: &[DriveInfo],
         quick_places: &[QuickPlace],
+        ram: RamSnapshot,
+        cache: &mut AsyncImageCache,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -818,15 +825,15 @@ impl ExplorerState {
         // 3. Main Content
         match self.location.clone() {
             ExplorerLocation::ThisPc => {
-                self.show_this_pc(ui, drives, quick_places, tr, palette, cmds);
+                self.show_this_pc(ui, drives, quick_places, ram, tr, palette, cmds);
             }
             ExplorerLocation::Folder(cur_dir) => {
-                self.show_folder_view(ui, &cur_dir, tr, palette, cmds);
+                self.show_folder_view(ui, &cur_dir, cache, tr, palette, cmds);
             }
         }
 
         let modal_w = (avail_w - 24.0).clamp(240.0, 420.0);
-        self.show_modals(ui.ctx(), modal_w, tr, palette, cmds);
+        self.show_modals(ui.ctx(), cache, modal_w, tr, palette, cmds);
     }
 
     fn jump_to_address_input(&mut self) {
@@ -856,6 +863,7 @@ impl ExplorerState {
         ui: &mut egui::Ui,
         drives: &[DriveInfo],
         quick_places: &[QuickPlace],
+        ram: RamSnapshot,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -980,6 +988,12 @@ impl ExplorerState {
                                     crate::platform::drives::default_home_dir(),
                                 ));
                             }
+                            if ui.add(outline_button(tr.tab_software())).clicked() {
+                                cmds.push(AppCommand::SwitchToSoftware);
+                            }
+                            if ui.add(outline_button(tr.tab_transfer())).clicked() {
+                                cmds.push(AppCommand::SwitchToTransferSend(Vec::new()));
+                            }
                         });
                     };
 
@@ -1019,6 +1033,59 @@ impl ExplorerState {
                         hero_body(ui);
                     }
                 });
+
+                // System RAM + App DiskPulse memory telemetry card
+                if ram.total > 0 || ram.app_rss > 0 {
+                    ui.add_space(8.0);
+                    let ram_frac = if ram.total > 0 {
+                        (ram.used as f32 / ram.total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let ram_col = usage_color(ram_frac, palette);
+                    draw_card(ui, avail_w, 12, palette, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_casilla(ui, 34.0, ram_col, CasillaIcon::Apps);
+                            let rw = (ui.available_width() - 6.0).max(120.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(rw);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(tr.ram_system())
+                                            .font(heading_font(14.0))
+                                            .strong()
+                                            .color(palette.text),
+                                    );
+                                    if ram.total > 0 {
+                                        let pct = (ram_frac * 100.0).round() as u32;
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} / {} ({}%)",
+                                                format_bytes(ram.used),
+                                                format_bytes(ram.total),
+                                                pct,
+                                            ))
+                                            .size(12.5)
+                                            .strong()
+                                            .color(ram_col),
+                                        );
+                                    }
+                                    if ram.app_rss > 0 {
+                                        ui.label(
+                                            RichText::new(format!("· App DiskPulse: {}", format_bytes(ram.app_rss)))
+                                                .size(12.0)
+                                                .color(palette.text_muted),
+                                        );
+                                    }
+                                });
+                                if ram.total > 0 {
+                                    ui.add_space(4.0);
+                                    draw_bar(ui, ram_frac, rw, 8.0, ram_col, palette, None);
+                                }
+                            });
+                        });
+                    });
+                }
 
                 ui.add_space(12.0);
 
@@ -1225,10 +1292,16 @@ impl ExplorerState {
                 );
                 ui.add_space(4.0);
 
-                let tool_cols = if avail_w >= 720.0 { 3 } else { 1 };
+                let tool_cols = if avail_w >= 860.0 {
+                    5
+                } else if avail_w >= 620.0 {
+                    3
+                } else {
+                    1
+                };
                 let tool_w =
                     ((avail_w - drv_gap * (tool_cols as f32 - 1.0)) / tool_cols as f32).floor();
-                let tools: [(&str, &str, egui::Color32, u8); 3] = [
+                let tools: [(&str, &str, egui::Color32, u8); 5] = [
                     (
                         tr.tab_cleaner(),
                         match tr.lang {
@@ -1256,6 +1329,24 @@ impl ExplorerState {
                         palette.warning,
                         2,
                     ),
+                    (
+                        tr.tab_software(),
+                        match tr.lang {
+                            Lang::Es => "Programas instalados, peso y desinstalador",
+                            Lang::En => "Installed programs, sizes & uninstall",
+                        },
+                        palette.accent_bright,
+                        3,
+                    ),
+                    (
+                        tr.tab_transfer(),
+                        match tr.lang {
+                            Lang::Es => "Comparte por Wi-Fi con LocalSend / Android",
+                            Lang::En => "Share over Wi-Fi with LocalSend / Android",
+                        },
+                        palette.success,
+                        4,
+                    ),
                 ];
 
                 for chunk in tools.chunks(tool_cols) {
@@ -1266,7 +1357,9 @@ impl ExplorerState {
                                 let icon = match kind {
                                     0 => CasillaIcon::Clean,
                                     1 => CasillaIcon::Duplicates,
-                                    _ => CasillaIcon::Trash,
+                                    2 => CasillaIcon::Trash,
+                                    3 => CasillaIcon::Apps,
+                                    _ => CasillaIcon::Swap,
                                 };
                                 ui.horizontal(|ui| {
                                     draw_casilla(ui, 34.0, col, icon);
@@ -1285,9 +1378,10 @@ impl ExplorerState {
                                     });
                                 });
                                 ui.add_space(6.0);
+                                let action_lbl = if kind >= 3 { tr.open() } else { tr.scan() };
                                 if ui
                                     .add(solid_button(
-                                        RichText::new(tr.scan())
+                                        RichText::new(action_lbl)
                                             .strong()
                                             .color(egui::Color32::WHITE),
                                         col,
@@ -1298,7 +1392,9 @@ impl ExplorerState {
                                     match kind {
                                         0 => cmds.push(AppCommand::SwitchToCleanerAndScan),
                                         1 => cmds.push(AppCommand::SwitchToDuplicatesAndScan(home)),
-                                        _ => cmds.push(AppCommand::SwitchToEmptyAndScan(home)),
+                                        2 => cmds.push(AppCommand::SwitchToEmptyAndScan(home)),
+                                        3 => cmds.push(AppCommand::SwitchToSoftware),
+                                        _ => cmds.push(AppCommand::SwitchToTransferSend(Vec::new())),
                                     }
                                 }
                             });
@@ -1313,6 +1409,7 @@ impl ExplorerState {
         &mut self,
         ui: &mut egui::Ui,
         cur_dir: &Path,
+        cache: &mut AsyncImageCache,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -1344,8 +1441,8 @@ impl ExplorerState {
         }
 
         match self.sub_tab {
-            ExplorerSubTab::Contents => self.show_details_table(ui, cur_dir, tr, palette, cmds),
-            ExplorerSubTab::LargestFiles => self.show_largest_files(ui, tr, palette, cmds),
+            ExplorerSubTab::Contents => self.show_details_table(ui, cur_dir, cache, tr, palette, cmds),
+            ExplorerSubTab::LargestFiles => self.show_largest_files(ui, cache, tr, palette, cmds),
             ExplorerSubTab::FileTypes => self.show_file_types(ui, tr, palette),
         }
     }
@@ -1354,6 +1451,7 @@ impl ExplorerState {
         &mut self,
         ui: &mut egui::Ui,
         _cur_dir: &Path,
+        cache: &mut AsyncImageCache,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -1503,15 +1601,23 @@ impl ExplorerState {
                                             }
                                         }
 
-                                        if row.is_dir {
-                                            draw_folder_icon(ui, 16.0, palette.folder_amber);
-                                        } else {
-                                            draw_file_icon(
-                                                ui,
-                                                16.0,
-                                                palette.surface_alt,
-                                                row.category.color(),
-                                            );
+                                        let thumb_resp = draw_desktop_thumb(
+                                            ui,
+                                            cache,
+                                            palette,
+                                            &row.path,
+                                            row.is_dir,
+                                            row.category,
+                                            18.0,
+                                        );
+                                        if thumb_resp.clicked() && supports_preview(&row.path, row.is_dir) {
+                                            self.preview_item = Some(PreviewItem {
+                                                path: row.path.clone(),
+                                                name: row.name.clone(),
+                                                size: row.size.unwrap_or(0),
+                                                modified_unix: row.modified_unix,
+                                                category: row.category,
+                                            });
                                         }
 
                                         let resp = ui.add_sized(
@@ -1545,16 +1651,25 @@ impl ExplorerState {
                                         }
 
                                         resp.context_menu(|ui| {
+                                            if supports_preview(&row.path, row.is_dir)
+                                                && ui.button(tr.preview_title()).clicked()
+                                            {
+                                                ctx_action = Some(ContextAction::Preview(row.clone()));
+                                                ui.close();
+                                            }
                                             if ui.button(tr.open()).clicked() {
                                                 ctx_action =
                                                     Some(ContextAction::Open(row.path.clone()));
                                                 ui.close();
                                             }
-                                            if ui.button(tr.open_system()).clicked()
-                                            {
+                                            if ui.button(tr.open_system()).clicked() {
                                                 ctx_action = Some(ContextAction::OpenSystem(
                                                     row.path.clone(),
                                                 ));
+                                                ui.close();
+                                            }
+                                            if !row.is_dir && ui.button("Enviar por Wi-Fi (LocalSend)").clicked() {
+                                                ctx_action = Some(ContextAction::SendLan(row.path.clone()));
                                                 ui.close();
                                             }
                                             ui.separator();
@@ -1697,6 +1812,18 @@ impl ExplorerState {
                 }
                 if let Some(act) = ctx_action {
                     match act {
+                        ContextAction::Preview(row) => {
+                            self.preview_item = Some(PreviewItem {
+                                path: row.path,
+                                name: row.name,
+                                size: row.size.unwrap_or(0),
+                                modified_unix: row.modified_unix,
+                                category: row.category,
+                            });
+                        }
+                        ContextAction::SendLan(p) => {
+                            cmds.push(AppCommand::SwitchToTransferSend(vec![p]));
+                        }
                         ContextAction::Open(p) => self.open_entry(&p, cmds),
                         ContextAction::OpenSystem(p) => {
                             if let Err(e) = actions::open_location(&p) {
@@ -1762,6 +1889,7 @@ impl ExplorerState {
     fn show_largest_files(
         &mut self,
         ui: &mut egui::Ui,
+        cache: &mut AsyncImageCache,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -1790,7 +1918,7 @@ impl ExplorerState {
                 let avail = ui.available_width().max(240.0);
                 let show_cat = avail >= 600.0;
                 let cat_w = if show_cat { 130.0 } else { 0.0 };
-                let path_w = (avail - 26.0 - 85.0 - cat_w - 24.0).max(100.0);
+                let path_w = (avail - 48.0 - 85.0 - cat_w - 24.0).max(100.0);
 
                 egui::ScrollArea::vertical()
                     .id_salt("explorer_largest_scroll")
@@ -1819,6 +1947,31 @@ impl ExplorerState {
                                             } else {
                                                 self.selected_paths.remove(&f.path);
                                             }
+                                        }
+                                        if draw_desktop_thumb(
+                                            ui,
+                                            cache,
+                                            palette,
+                                            &f.path,
+                                            false,
+                                            f.category,
+                                            18.0,
+                                        )
+                                        .clicked()
+                                            && supports_preview(&f.path, false)
+                                        {
+                                            let name = f
+                                                .path
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .unwrap_or_default();
+                                            self.preview_item = Some(PreviewItem {
+                                                path: f.path.clone(),
+                                                name,
+                                                size: f.size,
+                                                modified_unix: f.modified_unix,
+                                                category: f.category,
+                                            });
                                         }
                                         ui.add_sized(
                                             [85.0, 20.0],
@@ -1961,11 +2114,26 @@ impl ExplorerState {
     fn show_modals(
         &mut self,
         ctx: &egui::Context,
+        cache: &mut AsyncImageCache,
         modal_w: f32,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
     ) {
+        if let Some(prev) = self.preview_item.clone() {
+            let is_sel = self.selected_paths.contains(&prev.path);
+            match show_preview_modal(ctx, cache, palette, tr, &prev, Some(is_sel)) {
+                PreviewAction::None => {}
+                PreviewAction::ToggleSelect => {
+                    if is_sel {
+                        self.selected_paths.remove(&prev.path);
+                    } else {
+                        self.selected_paths.insert(prev.path.clone());
+                    }
+                }
+                PreviewAction::Close => self.preview_item = None,
+            }
+        }
         if self.new_folder_open {
             let mut close = false;
             let mut create = false;
@@ -2131,6 +2299,8 @@ impl ExplorerState {
 }
 
 enum ContextAction {
+    Preview(DirRow),
+    SendLan(PathBuf),
     Open(PathBuf),
     OpenSystem(PathBuf),
     Copy(PathBuf),

@@ -84,13 +84,167 @@ pub fn format_unix_date(secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
 }
 
-/// Reads current process resident RAM in bytes cheaply without keeping a `sysinfo::System` around.
+/// System + current process resident RAM snapshot in bytes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RamSnapshot {
+    pub total: u64,
+    pub used: u64,
+    pub available: u64,
+    pub app_rss: u64,
+}
+
+/// Reads current process resident RAM in bytes cheaply (`VmRSS` handles any kernel page size).
 pub fn current_process_ram_bytes() -> Option<u64> {
-    if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-        let mut parts = statm.split_whitespace();
-        let _total_pages = parts.next()?;
-        let rss_pages: u64 = parts.next()?.parse().ok()?;
-        return Some(rss_pages * 4096);
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:")
+                && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
+            {
+                return Some(kb.saturating_mul(1024));
+            }
+        }
+    }
+    None
+}
+
+/// Reads system RAM + process RAM cleanly without holding a permanent `sysinfo::System`.
+pub fn system_and_process_ram() -> RamSnapshot {
+    let mut total = 0u64;
+    let mut available = 0u64;
+    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+        for line in meminfo.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                    total = kb.saturating_mul(1024);
+                }
+            } else if let Some(rest) = line.strip_prefix("MemAvailable:")
+                && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
+            {
+                available = kb.saturating_mul(1024);
+            }
+        }
+    }
+    let used = total.saturating_sub(available);
+    RamSnapshot {
+        total,
+        used,
+        available,
+        app_rss: current_process_ram_bytes().unwrap_or(0),
+    }
+}
+
+/// Bounded iterative directory walker (safe depth, skips symlinks, cancellable, replaces `jwalk`).
+pub fn walk_files(
+    root: &Path,
+    max_depth: Option<usize>,
+    skip_hidden: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    dir_filter: &impl Fn(&Path, &std::fs::Metadata) -> bool,
+    mut on_file: impl FnMut(&Path, &std::fs::Metadata),
+) {
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let name = entry.file_name();
+            if skip_hidden && depth > 0 && name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                if max_depth.is_some_and(|m| depth + 1 > m) {
+                    continue;
+                }
+                if dir_filter(&path, &meta) {
+                    stack.push((path, depth + 1));
+                }
+            } else if meta.is_file() {
+                on_file(&path, &meta);
+            }
+        }
+    }
+}
+
+/// Extracts high-res PNG/WebP app icon from `.apk` / `.xapk` / `.apks` ZIP entries.
+pub fn extract_apk_icon_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+    let mut scored: Vec<(i32, usize)> = Vec::new();
+    let max_entries = archive.len().min(800);
+    for idx in 0..max_entries {
+        let Ok(entry) = archive.by_index(idx) else {
+            continue;
+        };
+        let name = entry.name().to_ascii_lowercase();
+        if entry.is_dir() || entry.size() == 0 || entry.size() > 2 * 1024 * 1024 {
+            continue;
+        }
+        if !(name.ends_with(".png") || name.ends_with(".webp")) {
+            continue;
+        }
+        let fname = name.rsplit('/').next().unwrap_or("");
+        let in_res = name.starts_with("res/") || !name.contains('/');
+        if !in_res {
+            continue;
+        }
+        let mut score = 0i32;
+        if fname.contains("ic_launcher") {
+            score += 100;
+        } else if fname.contains("launcher") {
+            score += 80;
+        } else if fname.contains("app_icon") || fname == "icon.png" || fname == "icon.webp" {
+            score += 65;
+        } else if fname.contains("icon") {
+            score += 35;
+        } else {
+            continue;
+        }
+        if name.contains("xxxhdpi") {
+            score += 40;
+        } else if name.contains("xxhdpi") {
+            score += 32;
+        } else if name.contains("xhdpi") {
+            score += 24;
+        } else if name.contains("hdpi") {
+            score += 16;
+        } else if name.contains("mdpi") {
+            score += 8;
+        }
+        if fname.contains("foreground") || fname.contains("background") || fname.contains("monochrome") {
+            score -= 50;
+        }
+        if fname.contains("round") {
+            score -= 5;
+        }
+        scored.push((score, idx));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, idx) in scored.into_iter().take(4) {
+        let Ok(entry) = archive.by_index(idx) else {
+            continue;
+        };
+        let mut buf = Vec::with_capacity(entry.size().min(2 * 1024 * 1024) as usize);
+        if entry.take(2 * 1024 * 1024).read_to_end(&mut buf).is_ok()
+            && let Ok(img) = image::load_from_memory(&buf)
+        {
+            let rgba = img.thumbnail(96, 96).to_rgba8();
+            return Some((rgba.width(), rgba.height(), rgba.into_raw()));
+        }
     }
     None
 }
@@ -220,4 +374,35 @@ pub fn is_protected_dir(path: &Path) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn extracts_apk_icon_from_zip_and_reads_ram() {
+        let ram = system_and_process_ram();
+        assert!(ram.total > 0);
+        assert!(ram.app_rss > 0);
+
+        let apk_path = std::env::temp_dir().join(format!("dp_icon_test_{}.apk", std::process::id()));
+        {
+            let file = std::fs::File::create(&apk_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("res/mipmap-xxhdpi-v4/ic_launcher.png", opts).unwrap();
+            let img = image::DynamicImage::new_rgba8(128, 128);
+            let mut png_bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png_bytes, image::ImageFormat::Png).unwrap();
+            zw.write_all(&png_bytes.into_inner()).unwrap();
+            zw.finish().unwrap();
+        }
+        let decoded = extract_apk_icon_rgba(&apk_path);
+        let _ = std::fs::remove_file(&apk_path);
+        let (w, h, rgba) = decoded.expect("APK launcher icon should decode");
+        assert_eq!((w, h), (96, 96));
+        assert_eq!(rgba.len(), 96 * 96 * 4);
+    }
 }
