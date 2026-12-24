@@ -9,7 +9,7 @@ mod imp {
 
     use crate::core::rutas::Rutas;
     use crate::models::{
-        Arch, Category, InstalledAppInfo, PermissionsState, StorageStats, VolumeInfo,
+        Arch, Category, InstalledAppInfo, PermissionsState, RamStats, StorageStats, VolumeInfo,
     };
 
     static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -215,6 +215,23 @@ mod imp {
         StorageStats::default()
     }
 
+    pub fn ram_stats() -> RamStats {
+        let mut total = 0u64;
+        let mut available = 0u64;
+        if let Some(raw) = call_str("getRamStats") {
+            let parts: Vec<u64> = raw.split('|').filter_map(|p| p.parse::<u64>().ok()).collect();
+            if parts.len() >= 2 {
+                total = parts[0];
+                available = parts[1];
+            }
+        }
+        RamStats {
+            total,
+            available,
+            app_rss: super::read_process_ram_bytes(),
+        }
+    }
+
     pub fn category_sizes() -> Vec<(Category, Option<u64>)> {
         let raw = call_str("getCategorySizes").unwrap_or_default();
         let vals: Vec<i64> = raw.split('|').filter_map(|s| s.parse::<i64>().ok()).collect();
@@ -328,6 +345,32 @@ mod imp {
         Some((img.width(), img.height(), img.into_raw()))
     }
 
+    pub fn load_apk_icon_rgba(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
+        let p_str = path.to_string_lossy();
+        if let Some(Some(bytes)) = with_bridge(|env, cls| {
+            let jpath = env.new_string(p_str.as_ref())?;
+            let obj = env
+                .call_static_method(
+                    cls,
+                    jni_str!("getApkIconPng"),
+                    jni_sig!((path: java.lang.String) -> jbyte[]),
+                    &[JValue::Object(jpath.as_ref())],
+                )?
+                .l()?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            let arr = JByteArray::cast_local(env, obj)?;
+            let vec = env.convert_byte_array(&arr)?;
+            Ok(Some(vec))
+        }) && let Ok(img) = image::load_from_memory(&bytes)
+        {
+            let rgba = img.thumbnail(96, 96).to_rgba8();
+            return Some((rgba.width(), rgba.height(), rgba.into_raw()));
+        }
+        super::apk_zip_icon_fallback(path)
+    }
+
     pub fn load_media_thumb_rgba(path: &std::path::Path, is_video: bool, max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
         let p_str = path.to_string_lossy();
         let bytes = with_bridge(|env, cls| {
@@ -399,6 +442,22 @@ mod imp {
         call_str("getLocalWifiIp").unwrap_or_default()
     }
 
+    pub fn device_model_name() -> String {
+        call_str("getDeviceModelName").unwrap_or_else(|| "Android".to_string())
+    }
+
+    pub fn set_multicast_lock(held: bool) {
+        let _ = with_bridge(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni_str!("setMulticastLock"),
+                jni_sig!((held: jboolean) -> void),
+                &[JValue::Bool(held)],
+            )?;
+            Ok(())
+        });
+    }
+
     pub fn sync_low_space_monitor(enabled: bool) {
         let _ = with_bridge(|env, cls| {
             env.call_static_method(
@@ -430,7 +489,7 @@ mod desktop_fallback {
     use std::path::PathBuf;
 
     use crate::models::{
-        Category, FileKind, InstalledAppInfo, PermissionsState, StorageStats, VolumeInfo,
+        Category, FileKind, InstalledAppInfo, PermissionsState, RamStats, StorageStats, VolumeInfo,
     };
 
     pub fn resume_counter() -> i32 { 1 }
@@ -503,6 +562,28 @@ mod desktop_fallback {
         StorageStats {
             total: 128_000_000_000,
             free: 51_000_000_000,
+        }
+    }
+
+    pub fn ram_stats() -> RamStats {
+        let (mut total, mut available) = (0u64, 0u64);
+        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+            for line in meminfo.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    if let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) {
+                        total = kb.saturating_mul(1024);
+                    }
+                } else if let Some(rest) = line.strip_prefix("MemAvailable:")
+                    && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
+                {
+                    available = kb.saturating_mul(1024);
+                }
+            }
+        }
+        RamStats {
+            total,
+            available,
+            app_rss: super::read_process_ram_bytes(),
         }
     }
 
@@ -593,6 +674,9 @@ mod desktop_fallback {
     pub fn uninstall_app(_pkg: &str) {}
     pub fn query_mediastore_files(_rutas: &crate::core::rutas::Rutas) -> Vec<crate::models::Arch> { Vec::new() }
     pub fn load_app_icon_rgba(_pkg: &str) -> Option<(u32, u32, Vec<u8>)> { None }
+    pub fn load_apk_icon_rgba(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
+        super::apk_zip_icon_fallback(path)
+    }
     pub fn load_media_thumb_rgba(_path: &std::path::Path, _is_video: bool, _max_dim: u32) -> Option<(u32, u32, Vec<u8>)> { None }
     pub fn launch_pick_files_for_shred() {}
     pub fn take_picked_shred_paths() -> Vec<PathBuf> { Vec::new() }
@@ -602,11 +686,141 @@ mod desktop_fallback {
     }
 
     pub fn local_wifi_ip() -> String {
-        "127.0.0.1".to_string()
+        std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| {
+                s.connect("192.0.2.1:80")?;
+                s.local_addr()
+            })
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|_| "127.0.0.1".to_string())
     }
+
+    pub fn device_model_name() -> String {
+        std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("COMPUTERNAME"))
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Desktop".to_string())
+    }
+
+    pub fn set_multicast_lock(_held: bool) {}
 
     pub fn sync_low_space_monitor(_enabled: bool) {}
 }
 
 #[cfg(not(target_os = "android"))]
 pub use desktop_fallback::*;
+
+fn read_process_ram_bytes() -> u64 {
+    #[cfg(unix)]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:")
+                && let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok())
+            {
+                return kb.saturating_mul(1024);
+            }
+        }
+    }
+    0
+}
+
+fn apk_zip_icon_fallback(path: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
+    let mut scored: Vec<(i32, usize)> = Vec::new();
+    let max_entries = archive.len().min(800);
+    for idx in 0..max_entries {
+        let Ok(entry) = archive.by_index(idx) else {
+            continue;
+        };
+        let name = entry.name().to_ascii_lowercase();
+        if entry.is_dir() || entry.size() == 0 || entry.size() > 2 * 1024 * 1024 {
+            continue;
+        }
+        if !(name.ends_with(".png") || name.ends_with(".webp")) {
+            continue;
+        }
+        let fname = name.rsplit('/').next().unwrap_or("");
+        let in_res = name.starts_with("res/") || !name.contains('/');
+        if !in_res {
+            continue;
+        }
+        let mut score = 0i32;
+        if fname.contains("ic_launcher") {
+            score += 100;
+        } else if fname.contains("launcher") {
+            score += 80;
+        } else if fname.contains("app_icon") || fname == "icon.png" || fname == "icon.webp" {
+            score += 65;
+        } else if fname.contains("icon") {
+            score += 35;
+        } else {
+            continue;
+        }
+        if name.contains("xxxhdpi") {
+            score += 40;
+        } else if name.contains("xxhdpi") {
+            score += 32;
+        } else if name.contains("xhdpi") {
+            score += 24;
+        } else if name.contains("hdpi") {
+            score += 16;
+        } else if name.contains("mdpi") {
+            score += 8;
+        }
+        if fname.contains("foreground") || fname.contains("background") || fname.contains("monochrome") {
+            score -= 50;
+        }
+        if fname.contains("round") {
+            score -= 5;
+        }
+        scored.push((score, idx));
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, idx) in scored.into_iter().take(4) {
+        let Ok(entry) = archive.by_index(idx) else {
+            continue;
+        };
+        let mut buf = Vec::with_capacity(entry.size().min(2 * 1024 * 1024) as usize);
+        if entry.take(2 * 1024 * 1024).read_to_end(&mut buf).is_ok()
+            && let Ok(img) = image::load_from_memory(&buf)
+        {
+            let rgba = img.thumbnail(96, 96).to_rgba8();
+            return Some((rgba.width(), rgba.height(), rgba.into_raw()));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn fallback_decodes_apk_zip_icon_and_ram() {
+        let ram = ram_stats();
+        assert!(ram.total > 0);
+        assert!(ram.app_rss > 0);
+
+        let apk_path = std::env::temp_dir().join(format!("dp_movil_apk_{}.apk", std::process::id()));
+        {
+            let file = std::fs::File::create(&apk_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("res/mipmap-xxxhdpi/ic_launcher.png", opts).unwrap();
+            let img = image::DynamicImage::new_rgba8(128, 128);
+            let mut png_bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png_bytes, image::ImageFormat::Png).unwrap();
+            zw.write_all(&png_bytes.into_inner()).unwrap();
+            zw.finish().unwrap();
+        }
+        let decoded = load_apk_icon_rgba(&apk_path);
+        let _ = std::fs::remove_file(&apk_path);
+        assert_eq!(decoded.map(|(w, h, _)| (w, h)), Some((96, 96)));
+    }
+}

@@ -74,7 +74,7 @@ mod layout_tests {
     use crate::core::trash::TrashStore;
     use crate::i18n::{Lang, Tr};
     use crate::models::{
-        AppPrefs, Arch, Category, InstalledAppInfo, PermissionsState, StorageStats,
+        AppPrefs, Arch, Category, InstalledAppInfo, PermissionsState, RamStats, StorageStats,
     };
     use crate::theme::{Palette, install_fonts};
 
@@ -195,6 +195,11 @@ mod layout_tests {
             home.storage = StorageStats {
                 total: 128_000_000_000,
                 free: 54_000_000_000,
+            };
+            home.ram = RamStats {
+                total: 8_589_934_592,
+                available: 3_221_225_472,
+                app_rss: 94_371_840,
             };
             home.categories.insert(Category::Images, Some(12_000_000_000));
             home.categories.insert(Category::Videos, Some(24_000_000_000));

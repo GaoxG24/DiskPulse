@@ -72,6 +72,9 @@ impl Tr {
     pub fn retry(&self) -> &'static str { self.t("Reintentar", "Retry") }
 
     pub fn internal_storage(&self) -> &'static str { self.t("Almacenamiento interno", "Internal storage") }
+    pub fn ram_memory(&self) -> &'static str { self.t("Memoria RAM", "RAM Memory") }
+    pub fn ram_available(&self) -> &'static str { self.t("Disponible", "Available") }
+    pub fn ram_app(&self) -> &'static str { self.t("App DiskPulse", "DiskPulse App") }
     pub fn phone_drive(&self) -> &'static str { self.t("Teléfono", "Phone") }
     pub fn used(&self) -> &'static str { self.t("Usado", "Used") }
     pub fn free(&self) -> &'static str { self.t("Libre", "Free") }

@@ -148,6 +148,19 @@ impl StorageStats {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RamStats {
+    pub total: u64,
+    pub available: u64,
+    pub app_rss: u64,
+}
+
+impl RamStats {
+    pub fn used(&self) -> u64 {
+        self.total.saturating_sub(self.available)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VolumeInfo {
     pub root: PathBuf,

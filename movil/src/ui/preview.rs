@@ -16,6 +16,7 @@ use crate::ui::kind_casilla_icon;
 enum LoadKind {
     Thumb { path: PathBuf, is_video: bool, max_dim: u32 },
     AppIcon { pkg: String },
+    ApkIcon { path: PathBuf },
 }
 
 struct LoadResult {
@@ -63,35 +64,65 @@ impl AsyncImageCache {
     }
 
     pub fn thumb_for(&mut self, ctx: &egui::Context, item: &Arch) -> Option<TextureHandle> {
-        if item.is_dir || !matches!(item.kind, FileKind::Image | FileKind::Video) {
+        if item.is_dir {
             return None;
         }
-        let key = format!("t128:{}", item.path.display());
-        self.request_or_get(
-            ctx,
-            key,
-            LoadKind::Thumb {
-                path: item.path.clone(),
-                is_video: item.kind == FileKind::Video,
-                max_dim: 128,
-            },
-        )
+        match item.kind {
+            FileKind::Image | FileKind::Video => {
+                let key = format!("t128:{}", item.path.display());
+                self.request_or_get(
+                    ctx,
+                    key,
+                    LoadKind::Thumb {
+                        path: item.path.clone(),
+                        is_video: item.kind == FileKind::Video,
+                        max_dim: 128,
+                    },
+                )
+            }
+            FileKind::Apk => {
+                let key = format!("apk128:{}", item.path.display());
+                self.request_or_get(
+                    ctx,
+                    key,
+                    LoadKind::ApkIcon {
+                        path: item.path.clone(),
+                    },
+                )
+            }
+            _ => None,
+        }
     }
 
     pub fn large_preview_for(&mut self, ctx: &egui::Context, item: &Arch) -> Option<TextureHandle> {
-        if item.is_dir || !matches!(item.kind, FileKind::Image | FileKind::Video) {
+        if item.is_dir {
             return None;
         }
-        let key = format!("p512:{}", item.path.display());
-        self.request_or_get(
-            ctx,
-            key,
-            LoadKind::Thumb {
-                path: item.path.clone(),
-                is_video: item.kind == FileKind::Video,
-                max_dim: 512,
-            },
-        )
+        match item.kind {
+            FileKind::Image | FileKind::Video => {
+                let key = format!("p512:{}", item.path.display());
+                self.request_or_get(
+                    ctx,
+                    key,
+                    LoadKind::Thumb {
+                        path: item.path.clone(),
+                        is_video: item.kind == FileKind::Video,
+                        max_dim: 512,
+                    },
+                )
+            }
+            FileKind::Apk => {
+                let key = format!("apk128:{}", item.path.display());
+                self.request_or_get(
+                    ctx,
+                    key,
+                    LoadKind::ApkIcon {
+                        path: item.path.clone(),
+                    },
+                )
+            }
+            _ => None,
+        }
     }
 
     pub fn app_icon_for(&mut self, ctx: &egui::Context, pkg: &str) -> Option<TextureHandle> {
@@ -155,6 +186,7 @@ impl AsyncImageCache {
                         max_dim,
                     } => decode_media_thumb(&path, is_video, max_dim),
                     LoadKind::AppIcon { pkg } => android_bridge::load_app_icon_rgba(&pkg),
+                    LoadKind::ApkIcon { path } => android_bridge::load_apk_icon_rgba(&path),
                 };
                 if tx.send(LoadResult { key, rgba }).is_err() {
                     break;
@@ -261,8 +293,11 @@ pub fn show_preview_modal(
             ui.set_width(modal_w - 28.0);
             if let Some(tex) = cache.large_preview_for(ctx, item) {
                 let sz = tex.resolution_vec2();
-                let max_side = (modal_w - 32.0).min(240.0);
-                let scale = (max_side / sz.x.max(1.0)).min(220.0 / sz.y.max(1.0)).min(2.0);
+                let max_side = (modal_w - 32.0).min(if item.kind == FileKind::Apk { 128.0 } else { 240.0 });
+                let max_scale = if item.kind == FileKind::Apk { 1.35 } else { 2.0 };
+                let scale = (max_side / sz.x.max(1.0))
+                    .min(220.0 / sz.y.max(1.0))
+                    .min(max_scale);
                 let disp = Vec2::new(sz.x * scale, sz.y * scale);
                 ui.vertical_centered(|ui| {
                     ui.image((tex.id(), disp));

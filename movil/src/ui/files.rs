@@ -600,6 +600,7 @@ impl FilesState {
                                             item.kind,
                                             crate::models::FileKind::Image
                                                 | crate::models::FileKind::Video
+                                                | crate::models::FileKind::Apk
                                         ) {
                                             self.preview_item = Some(item.clone());
                                         } else {
@@ -675,7 +676,9 @@ impl FilesState {
                                 open_dir = Some(item.path.clone());
                             } else if matches!(
                                 item.kind,
-                                crate::models::FileKind::Image | crate::models::FileKind::Video
+                                crate::models::FileKind::Image
+                                    | crate::models::FileKind::Video
+                                    | crate::models::FileKind::Apk
                             ) {
                                 self.preview_item = Some(item.clone());
                             } else {

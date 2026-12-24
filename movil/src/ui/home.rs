@@ -5,7 +5,7 @@ use egui::{CornerRadius, Margin, RichText, Sense, Stroke, Vec2};
 
 use crate::core::format_bytes;
 use crate::i18n::Tr;
-use crate::models::{Category, PermissionsState, StorageStats, VolumeInfo};
+use crate::models::{Category, PermissionsState, RamStats, StorageStats, VolumeInfo};
 use crate::platform::android_bridge;
 use crate::theme::{
     CasillaIcon, Palette, alpha, draw_anillo, draw_archivador, draw_barra, draw_card_box,
@@ -15,6 +15,7 @@ use crate::ui::{Route, TopTab, UiNav};
 
 pub struct HomeState {
     pub storage: StorageStats,
+    pub ram: RamStats,
     pub categories: HashMap<Category, Option<u64>>,
     pub volumes: Vec<VolumeInfo>,
     pub loading: bool,
@@ -24,6 +25,7 @@ pub struct HomeState {
 
 struct HomeSnapshot {
     storage: StorageStats,
+    ram: RamStats,
     categories: Vec<(Category, Option<u64>)>,
     volumes: Vec<VolumeInfo>,
 }
@@ -32,6 +34,7 @@ impl Default for HomeState {
     fn default() -> Self {
         Self {
             storage: StorageStats::default(),
+            ram: RamStats::default(),
             categories: HashMap::new(),
             volumes: Vec::new(),
             loading: false,
@@ -53,10 +56,12 @@ impl HomeState {
         let ctx_c = ctx.clone();
         std::thread::spawn(move || {
             let storage = android_bridge::internal_storage_stats();
+            let ram = android_bridge::ram_stats();
             let categories = android_bridge::category_sizes();
             let volumes = android_bridge::list_extra_volumes();
             let _ = tx.send(HomeSnapshot {
                 storage,
+                ram,
                 categories,
                 volumes,
             });
@@ -69,6 +74,7 @@ impl HomeState {
             && let Ok(snap) = rx.try_recv()
         {
             self.storage = snap.storage;
+            self.ram = snap.ram;
             self.categories = snap.categories.into_iter().collect();
             self.volumes = snap.volumes;
             self.loading = false;
@@ -241,6 +247,76 @@ impl HomeState {
                         }
                     }
                 });
+
+                // Memoria RAM del dispositivo y consumo de DiskPulse
+                if self.ram.total > 0 || self.ram.app_rss > 0 {
+                    ui.add_space(10.0);
+                    let ram_used = self.ram.used();
+                    let ram_frac = if self.ram.total > 0 {
+                        (ram_used as f32 / self.ram.total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let ram_pct = (ram_frac * 100.0).round() as u32;
+                    let ram_col = if ram_frac >= 0.85 {
+                        pal.danger
+                    } else if ram_frac >= 0.70 {
+                        pal.warning
+                    } else {
+                        pal.secondary
+                    };
+                    draw_card_box(ui, pal, None, 14, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_casilla(ui, 38.0, ram_col, CasillaIcon::Apps);
+                            ui.add_space(8.0);
+                            let rw = (ui.available_width() - 4.0).max(80.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(rw);
+                                ui.set_max_width(rw);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(tr.ram_memory())
+                                            .font(heading_font(14.5))
+                                            .strong()
+                                            .color(pal.text),
+                                    );
+                                    if self.ram.app_rss > 0 {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "· {}: {}",
+                                                tr.ram_app(),
+                                                format_bytes(self.ram.app_rss)
+                                            ))
+                                            .size(11.5)
+                                            .color(pal.primary),
+                                        );
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                draw_barra(ui, ram_frac, ram_col, 7.0, pal);
+                                ui.add_space(4.0);
+                                let txt = if self.ram.total > 0 {
+                                    format!(
+                                        "{} / {} ({}% · {}: {})",
+                                        format_bytes(ram_used),
+                                        format_bytes(self.ram.total),
+                                        ram_pct,
+                                        tr.ram_available(),
+                                        format_bytes(self.ram.available)
+                                    )
+                                } else {
+                                    format!("{}: {}", tr.ram_app(), format_bytes(self.ram.app_rss))
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(txt).size(12.0).color(pal.text_muted),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                        });
+                    });
+                }
 
                 // Unidades extraibles (tarjeta SD / USB)
                 for vol in &self.volumes {

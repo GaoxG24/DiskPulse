@@ -2,6 +2,7 @@ package com.diskpulse.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
@@ -18,6 +19,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.media.ThumbnailUtils
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.os.Process
@@ -56,6 +58,7 @@ object AndroidBridge {
     private val backSeq = AtomicInteger(0)
     private val canGoBack = AtomicBoolean(false)
     private val pickedShredPaths = mutableListOf<String>()
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     @JvmStatic
     fun setCanGoBack(value: Boolean) {
@@ -511,6 +514,43 @@ object AndroidBridge {
     }
 
     @JvmStatic
+    fun getApkIconPng(path: String): ByteArray? {
+        val c = ctx() ?: return null
+        val f = File(path)
+        if (!f.exists() || !f.isFile) return null
+        return runCatching {
+            val pm = c.packageManager
+            @Suppress("DEPRECATION")
+            val pkgInfo = pm.getPackageArchiveInfo(path, 0) ?: return null
+            val appInfo = pkgInfo.applicationInfo ?: return null
+            appInfo.sourceDir = path
+            appInfo.publicSourceDir = path
+            val drawable = appInfo.loadIcon(pm)
+            val sz = 96
+            val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, sz, sz)
+            drawable.draw(canvas)
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 92, out)
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
+    }
+
+    @JvmStatic
+    fun getRamStats(): String {
+        val c = ctx() ?: return "0|0"
+        return runCatching {
+            val am = c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return "0|0"
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            "${mi.totalMem}|${mi.availMem}"
+        }.getOrElse { "0|0" }
+    }
+
+    @JvmStatic
     @Suppress("DEPRECATION")
     fun getMediaThumbPng(path: String, isVideo: Boolean, maxDim: Int): ByteArray? {
         val file = File(path)
@@ -602,6 +642,30 @@ object AndroidBridge {
                     if (parts.size >= 2 && parts[0].equals("primary", ignoreCase = true)) {
                         return "${Environment.getExternalStorageDirectory().absolutePath}/${parts[1]}"
                     }
+                } else if (uri.authority == "com.android.providers.media.documents") {
+                    val parts = docId.split(":")
+                    if (parts.size >= 2) {
+                        val contentUri = when (parts[0]) {
+                            "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                            "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                            else -> null
+                        }
+                        if (contentUri != null) {
+                            c.contentResolver.query(
+                                contentUri,
+                                arrayOf(MediaStore.MediaColumns.DATA),
+                                "${MediaStore.MediaColumns._ID}=?",
+                                arrayOf(parts[1]),
+                                null,
+                            )?.use { cur ->
+                                if (cur.moveToFirst()) {
+                                    val p = cur.getString(0)
+                                    if (!p.isNullOrBlank()) return p
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -691,6 +755,37 @@ object AndroidBridge {
             }
             ""
         }.getOrDefault("")
+    }
+
+    @JvmStatic
+    fun getDeviceModelName(): String {
+        val brand = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val raw = if (model.lowercase().startsWith(brand.lowercase())) model else "$brand $model".trim()
+        return if (raw.isNotBlank()) raw else "Android"
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun setMulticastLock(held: Boolean) {
+        val c = ctx() ?: return
+        runCatching {
+            if (held) {
+                if (multicastLock == null) {
+                    val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                    multicastLock = wm?.createMulticastLock("diskpulse_lan")?.apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (multicastLock?.isHeld == false) {
+                    multicastLock?.acquire()
+                }
+            } else {
+                if (multicastLock?.isHeld == true) {
+                    multicastLock?.release()
+                }
+            }
+        }
     }
 
     @JvmStatic
