@@ -227,6 +227,10 @@ pub fn outline_button<'a>(label: impl Into<egui::WidgetText>) -> egui::Button<'a
         .wrap_mode(TextWrapMode::Extend)
 }
 
+pub fn outline_pill_btn_fallback<'a>(label: impl Into<egui::WidgetText>) -> egui::Button<'a> {
+    outline_button(label)
+}
+
 pub fn draw_bar(
     ui: &mut egui::Ui,
     fraction: f32,
@@ -478,6 +482,8 @@ pub enum CasillaIcon {
     Duplicates,
     Trash,
     Drive,
+    Apps,
+    Swap,
 }
 
 /// Dibuja un icono dentro de una casilla redondeada con tirador inferior (`Casilla.kt`).
@@ -567,6 +573,29 @@ pub fn draw_casilla(
                 (size * 0.05).max(1.5),
                 Color32::WHITE,
             );
+        }
+        CasillaIcon::Apps => {
+            let g = r * 0.40;
+            let sq = Vec2::splat(r * 0.62);
+            for dx in [-g, g] {
+                for dy in [-g, g] {
+                    p.rect_filled(
+                        Rect::from_center_size(Pos2::new(center.x + dx, center.y + dy), sq),
+                        CornerRadius::same(2),
+                        color,
+                    );
+                }
+            }
+        }
+        CasillaIcon::Swap => {
+            let y1 = center.y - r * 0.28;
+            let y2 = center.y + r * 0.28;
+            p.line_segment([Pos2::new(center.x - r * 0.6, y1), Pos2::new(center.x + r * 0.5, y1)], stroke);
+            p.line_segment([Pos2::new(center.x + r * 0.25, y1 - r * 0.25), Pos2::new(center.x + r * 0.55, y1)], stroke);
+            p.line_segment([Pos2::new(center.x + r * 0.25, y1 + r * 0.25), Pos2::new(center.x + r * 0.55, y1)], stroke);
+            p.line_segment([Pos2::new(center.x + r * 0.6, y2), Pos2::new(center.x - r * 0.5, y2)], stroke);
+            p.line_segment([Pos2::new(center.x - r * 0.25, y2 - r * 0.25), Pos2::new(center.x - r * 0.55, y2)], stroke);
+            p.line_segment([Pos2::new(center.x - r * 0.25, y2 + r * 0.25), Pos2::new(center.x - r * 0.55, y2)], stroke);
         }
     }
 

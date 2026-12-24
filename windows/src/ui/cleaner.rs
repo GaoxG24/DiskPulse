@@ -10,7 +10,11 @@ use crate::platform::actions;
 use crate::scanner::cleaner::{JunkProgress, JunkScanResult, SafetyLevel, run_junk_scan};
 use crate::theme::{CasillaIcon, Palette, draw_casilla, draw_pill, draw_tarjeta_hero, heading_font, solid_button};
 use crate::ui::AppCommand;
-use crate::utils::{format_bytes, format_count, format_duration, format_unix_date};
+use crate::ui::preview::{
+    AsyncImageCache, PreviewAction, PreviewItem, draw_desktop_thumb, show_preview_modal,
+    supports_preview,
+};
+use crate::utils::{FileCategory, format_bytes, format_count, format_duration, format_unix_date};
 
 pub struct CleanerState {
     pub scanning: bool,
@@ -19,6 +23,7 @@ pub struct CleanerState {
     rx: Option<Receiver<JunkScanResult>>,
     pub result: Option<JunkScanResult>,
     pub active_category: usize,
+    pub preview_item: Option<PreviewItem>,
 }
 
 impl Default for CleanerState {
@@ -30,6 +35,7 @@ impl Default for CleanerState {
             rx: None,
             result: None,
             active_category: 0,
+            preview_item: None,
         }
     }
 }
@@ -99,7 +105,14 @@ impl CleanerState {
         res.total_items = total_items;
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tr: &Tr, palette: Palette, cmds: &mut Vec<AppCommand>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        cache: &mut AsyncImageCache,
+        tr: &Tr,
+        palette: Palette,
+        cmds: &mut Vec<AppCommand>,
+    ) {
         draw_tarjeta_hero(ui, palette, 14, |ui| {
             ui.horizontal(|ui| {
                 draw_casilla(ui, 42.0, palette.success, CasillaIcon::Clean);
@@ -265,7 +278,7 @@ impl CleanerState {
                 .corner_radius(CornerRadius::same(16))
                 .inner_margin(Margin::same(8))
                 .show(ui, |ui| {
-                    self.show_items_pane(ui, tr, palette, cmds);
+                    self.show_items_pane(ui, cache, tr, palette, cmds);
                 });
         } else {
             let total_h = ui.available_height().max(260.0);
@@ -294,10 +307,31 @@ impl CleanerState {
                         ui.vertical(|ui| {
                             ui.set_width(right_w);
                             ui.set_height(total_h);
-                            self.show_items_pane(ui, tr, palette, cmds);
+                            self.show_items_pane(ui, cache, tr, palette, cmds);
                         });
                     });
             });
+        }
+
+        if let Some(prev) = self.preview_item.clone() {
+            let cur_sel = self
+                .result
+                .as_ref()
+                .and_then(|r| r.categories.get(self.active_category))
+                .and_then(|c| c.items.iter().find(|it| it.path == prev.path))
+                .map(|it| it.selected);
+            match show_preview_modal(ui.ctx(), cache, palette, tr, &prev, cur_sel) {
+                PreviewAction::None => {}
+                PreviewAction::ToggleSelect => {
+                    if let Some(res) = &mut self.result
+                        && let Some(cat) = res.categories.get_mut(self.active_category)
+                        && let Some(it) = cat.items.iter_mut().find(|i| i.path == prev.path)
+                    {
+                        it.selected = !it.selected;
+                    }
+                }
+                PreviewAction::Close => self.preview_item = None,
+            }
         }
     }
 
@@ -395,6 +429,7 @@ impl CleanerState {
     fn show_items_pane(
         &mut self,
         ui: &mut egui::Ui,
+        cache: &mut AsyncImageCache,
         tr: &Tr,
         palette: Palette,
         cmds: &mut Vec<AppCommand>,
@@ -440,8 +475,9 @@ impl CleanerState {
         let show_date = avail >= 520.0;
         let date_w = if show_date { 110.0 } else { 0.0 };
         let open_w = 52.0;
-        let path_w = (avail - 26.0 - 78.0 - date_w - open_w - 28.0).max(90.0);
+        let path_w = (avail - 48.0 - 78.0 - date_w - open_w - 28.0).max(90.0);
 
+        let mut open_preview: Option<PreviewItem> = None;
         let count = cat.items.len();
         egui::ScrollArea::vertical()
             .id_salt("cleaner_items_scroll")
@@ -461,6 +497,32 @@ impl CleanerState {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.checkbox(&mut item.selected, "");
+                                let cat_kind = FileCategory::from_path(&item.path);
+                                if draw_desktop_thumb(
+                                    ui,
+                                    cache,
+                                    palette,
+                                    &item.path,
+                                    item.is_dir,
+                                    cat_kind,
+                                    18.0,
+                                )
+                                .clicked()
+                                    && supports_preview(&item.path, item.is_dir)
+                                {
+                                    let name = item
+                                        .path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_default();
+                                    open_preview = Some(PreviewItem {
+                                        path: item.path.clone(),
+                                        name,
+                                        size: item.size,
+                                        modified_unix: item.modified_unix,
+                                        category: cat_kind,
+                                    });
+                                }
                                 ui.add_sized(
                                     [78.0, 20.0],
                                     egui::Label::new(
@@ -493,5 +555,8 @@ impl CleanerState {
                         });
                 }
             });
+        if let Some(p) = open_preview {
+            self.preview_item = Some(p);
+        }
     }
 }

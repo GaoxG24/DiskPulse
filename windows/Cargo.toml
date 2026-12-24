@@ -1,6 +1,6 @@
 [package]
 name = "diskpulse"
-version = "2.0.2"
+version = "2.1.0"
 edition = "2024"
 authors = ["GaoxG24 <195970767+GaoxG24@users.noreply.github.com>"]
 description = "Fast, low-memory open-source disk analyzer, junk cleaner, and duplicate finder inspired by Glary Utilities."
@@ -19,7 +19,6 @@ path = "src/main.rs"
 
 [dependencies]
 egui = "0.38.0"
-jwalk = "0.9.0"
 blake3 = "1.8.9"
 rayon = "1.12.0"
 sysinfo = { version = "0.40.5", default-features = false, features = ["disk", "system"] }
@@ -32,6 +31,17 @@ eframe = { version = "0.38.0", default-features = false, features = [
 trash = "5.4.0"
 rfd = { version = "0.18.0", default-features = false, features = ["common-controls-v6"] }
 opener = "0.9.0"
+sha2 = "0.10.9"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2", "aes-crypto"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "ico", "rayon"] }
+socket2 = "0.6.7"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56.0"
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1.12"

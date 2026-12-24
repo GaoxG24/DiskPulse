@@ -2,6 +2,9 @@ pub mod cleaner;
 pub mod duplicates;
 pub mod empty_folders;
 pub mod explorer;
+pub mod preview;
+pub mod software;
+pub mod transfer;
 
 use std::path::PathBuf;
 
@@ -13,6 +16,9 @@ pub enum AppCommand {
     SwitchToCleanerAndScan,
     SwitchToDuplicatesAndScan(PathBuf),
     SwitchToEmptyAndScan(PathBuf),
+    SwitchToSoftware,
+    SwitchToTransferSend(Vec<PathBuf>),
+    SwitchToTransferReceive,
     PromptDelete {
         paths: Vec<PathBuf>,
         total_bytes: u64,

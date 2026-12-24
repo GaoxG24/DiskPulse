@@ -18,7 +18,10 @@ use crate::ui::cleaner::CleanerState;
 use crate::ui::duplicates::DuplicatesState;
 use crate::ui::empty_folders::EmptyFoldersState;
 use crate::ui::explorer::{ExplorerLocation, ExplorerState};
-use crate::utils::{current_process_ram_bytes, format_bytes};
+use crate::ui::preview::AsyncImageCache;
+use crate::ui::software::SoftwareState;
+use crate::ui::transfer::TransferState;
+use crate::utils::{RamSnapshot, format_bytes, system_and_process_ram};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -26,6 +29,8 @@ pub enum ActiveTab {
     Cleaner,
     Duplicates,
     EmptyFolders,
+    Software,
+    Transfer,
 }
 
 struct PendingDelete {
@@ -61,9 +66,12 @@ pub struct DiskPulseApp {
     pub cleaner: CleanerState,
     pub duplicates: DuplicatesState,
     pub empty_folders: EmptyFoldersState,
+    pub software: SoftwareState,
+    pub transfer: TransferState,
+    pub img_cache: AsyncImageCache,
 
     status_msg: String,
-    ram_bytes: Option<u64>,
+    ram_snap: RamSnapshot,
     last_ram_check: Instant,
     pending_delete: Option<PendingDelete>,
     trash_fallback: Option<TrashFallbackDialog>,
@@ -78,7 +86,7 @@ impl DiskPulseApp {
         let home = default_home_dir();
         let drives = list_drives();
         let quick_places = list_quick_places();
-        let ram_bytes = current_process_ram_bytes();
+        let ram_snap = system_and_process_ram();
         Self {
             active_tab: ActiveTab::Explorer,
             lang: Lang::Es,
@@ -91,8 +99,11 @@ impl DiskPulseApp {
             cleaner: CleanerState::default(),
             duplicates: DuplicatesState::new(home.clone()),
             empty_folders: EmptyFoldersState::new(home),
+            software: SoftwareState::default(),
+            transfer: TransferState::default(),
+            img_cache: AsyncImageCache::default(),
             status_msg: "Listo".to_string(),
-            ram_bytes,
+            ram_snap,
             last_ram_check: Instant::now(),
             pending_delete: None,
             trash_fallback: None,
@@ -183,6 +194,19 @@ impl DiskPulseApp {
                     self.active_tab = ActiveTab::EmptyFolders;
                     self.empty_folders.target_path = path.to_string_lossy().to_string();
                     self.empty_folders.start_scan(ctx);
+                }
+                AppCommand::SwitchToSoftware => {
+                    self.active_tab = ActiveTab::Software;
+                }
+                AppCommand::SwitchToTransferSend(files) => {
+                    if !files.is_empty() {
+                        self.transfer.queue_files(files);
+                    }
+                    self.active_tab = ActiveTab::Transfer;
+                }
+                AppCommand::SwitchToTransferReceive => {
+                    self.transfer.activate_receive(ctx);
+                    self.active_tab = ActiveTab::Transfer;
                 }
                 AppCommand::PromptDelete {
                     paths,
@@ -337,6 +361,20 @@ impl DiskPulseApp {
                     self.active_tab = ActiveTab::EmptyFolders;
                     self.show_sidebar_mobile = false;
                 }
+                if ui
+                    .selectable_label(self.active_tab == ActiveTab::Software, tr.tab_software())
+                    .clicked()
+                {
+                    self.active_tab = ActiveTab::Software;
+                    self.show_sidebar_mobile = false;
+                }
+                if ui
+                    .selectable_label(self.active_tab == ActiveTab::Transfer, tr.tab_transfer())
+                    .clicked()
+                {
+                    self.active_tab = ActiveTab::Transfer;
+                    self.show_sidebar_mobile = false;
+                }
             });
     }
 }
@@ -350,9 +388,10 @@ impl eframe::App for DiskPulseApp {
         }
 
         if self.last_ram_check.elapsed() >= Duration::from_millis(1500) {
-            self.ram_bytes = current_process_ram_bytes();
+            self.ram_snap = system_and_process_ram();
             self.last_ram_check = Instant::now();
         }
+        self.img_cache.poll(ctx);
 
         if let Some(msg) = self.explorer.poll() {
             self.status_msg = msg;
@@ -516,6 +555,8 @@ impl eframe::App for DiskPulseApp {
                             render_tab_btn(ui, ActiveTab::Cleaner, tr.tab_cleaner());
                             render_tab_btn(ui, ActiveTab::Duplicates, tr.tab_duplicates());
                             render_tab_btn(ui, ActiveTab::EmptyFolders, tr.tab_empty());
+                            render_tab_btn(ui, ActiveTab::Software, tr.tab_software());
+                            render_tab_btn(ui, ActiveTab::Transfer, tr.tab_transfer());
                         });
                     });
                 } else {
@@ -534,6 +575,8 @@ impl eframe::App for DiskPulseApp {
                         render_tab_btn(ui, ActiveTab::Cleaner, tr.tab_cleaner());
                         render_tab_btn(ui, ActiveTab::Duplicates, tr.tab_duplicates());
                         render_tab_btn(ui, ActiveTab::EmptyFolders, tr.tab_empty());
+                        render_tab_btn(ui, ActiveTab::Software, tr.tab_software());
+                        render_tab_btn(ui, ActiveTab::Transfer, tr.tab_transfer());
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(outline_button(self.lang.label())).clicked() {
@@ -559,7 +602,8 @@ impl eframe::App for DiskPulseApp {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let ram_reserve = if self.ram_bytes.is_some() { 155.0 } else { 45.0 };
+                    let has_ram = self.ram_snap.total > 0 || self.ram_snap.app_rss > 0;
+                    let ram_reserve = if has_ram { 285.0 } else { 45.0 };
                     let msg_w = (ui.available_width() - ram_reserve).max(80.0);
 
                     if self.deleting {
@@ -595,7 +639,7 @@ impl eframe::App for DiskPulseApp {
                         );
                     }
 
-                    if let Some(ram) = self.ram_bytes {
+                    if self.ram_snap.total > 0 || self.ram_snap.app_rss > 0 {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
                                 RichText::new("MIT")
@@ -603,12 +647,32 @@ impl eframe::App for DiskPulseApp {
                                     .color(palette.text_muted),
                             );
                             ui.separator();
-                            ui.label(
-                                RichText::new(format!("RAM: {}", format_bytes(ram)))
+                            if self.ram_snap.app_rss > 0 {
+                                ui.label(
+                                    RichText::new(format!("App: {}", format_bytes(self.ram_snap.app_rss)))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(palette.success),
+                                );
+                            }
+                            if self.ram_snap.total > 0 {
+                                if self.ram_snap.app_rss > 0 {
+                                    ui.separator();
+                                }
+                                let pct = ((self.ram_snap.used as f64 / self.ram_snap.total as f64) * 100.0).round() as u32;
+                                let r_col = usage_color(self.ram_snap.used as f32 / self.ram_snap.total as f32, palette);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "RAM: {}/{} ({}%)",
+                                        format_bytes(self.ram_snap.used),
+                                        format_bytes(self.ram_snap.total),
+                                        pct
+                                    ))
                                     .size(11.5)
                                     .strong()
-                                    .color(palette.success),
-                            );
+                                    .color(r_col),
+                                );
+                            }
                         });
                     }
                 });
@@ -646,19 +710,27 @@ impl eframe::App for DiskPulseApp {
                         ui,
                         &self.drives,
                         &self.quick_places,
+                        self.ram_snap,
+                        &mut self.img_cache,
                         &tr,
                         palette,
                         &mut cmds,
                     );
                 }
                 ActiveTab::Cleaner => {
-                    self.cleaner.show(ui, &tr, palette, &mut cmds);
+                    self.cleaner.show(ui, &mut self.img_cache, &tr, palette, &mut cmds);
                 }
                 ActiveTab::Duplicates => {
-                    self.duplicates.show(ui, &tr, palette, &mut cmds);
+                    self.duplicates.show(ui, &mut self.img_cache, &tr, palette, &mut cmds);
                 }
                 ActiveTab::EmptyFolders => {
                     self.empty_folders.show(ui, &tr, palette, &mut cmds);
+                }
+                ActiveTab::Software => {
+                    self.software.show(ui, &mut self.img_cache, &tr, palette, &mut cmds);
+                }
+                ActiveTab::Transfer => {
+                    self.transfer.show(ui, &tr, palette, &mut cmds);
                 }
             });
 
